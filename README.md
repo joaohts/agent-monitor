@@ -1,6 +1,6 @@
 # Agent Monitor
 
-A native macOS floating window that shows live status of every running coding-agent session across your machine — **Claude Code, Codex, and Cursor**, side by side in one list. Status, runtime, AI-generated titles, and live "what's happening now" descriptions. Claude Code and Codex are driven by hooks writing JSON-line events; Cursor is read live from its local SQLite store (no hooks needed). Each row is tagged with its source.
+A native macOS floating window that shows live status of every running coding-agent session across your machine — **Claude Code, Codex, and Cursor**, side by side in one list. Status, runtime, and each session's task text. Claude Code and Codex are driven by hooks writing JSON-line events; Cursor is read live from its local SQLite store (no hooks needed). Each row is tagged with its source.
 
 Built with native SwiftUI and a small comms integration module (no Xcode project or Swift Package Manager). The app bundles a pinned standalone comms node release; the node runs independently under the user's service supervisor.
 
@@ -11,16 +11,14 @@ New in this version and upgrade notes: see **[CHANGELOG.md](CHANGELOG.md)**.
 - **Always-on-top floating window** that lists every Claude Code, Codex, and Cursor session you have open, each tagged with its source
 - Live status per session: `running`, `away`, `needs attention`, `idle`, `inactive`
 - Per-turn runtime timer that ticks while running and freezes on stop
-- AI-generated session titles via a side-car `claude -p` call
-- Live "what's happening right now" subtitle while a session is actively processing
+- Each line says what the session is doing: Claude Code's own recap when the transcript has one, otherwise your last prompt (no model is called)
 - Sound alerts when a session needs your attention or finishes
-- **Push notifications to your phone** (optional) via any MCP server exposing a `send_push` tool
 - **Stats overlay** with daily / weekly / monthly / all-time tabs: sessions, steps, time totals, per-step averages, concurrency duration, top-3 projects, hour-of-day histogram
-- Workspace layout: a collapsible agent sidebar plus tiled per-session report panes (or the original two-column list in Classic view)
-- **Live session summaries** (opt-in): a per-session report of what each agent is doing — see [Cost & privacy](#cost--privacy)
-- **Floating bubbles overlay** (`⌥⌘B`): an ambient, click-through, always-on-top view that floats over fullscreen apps — one colored bubble per session
+- **Roster** in the main window: everyone grouped by Ghostty window, state or folder, with a role card for the selected line (what it is doing, who it is, today's state changes, its ledger)
+- **Standing roles** from comms: a persistent comms identity is a role, any other session a passing worker; a role with nobody attached still shows, and can be retired from its card
+- **Floating bubbles overlay** (`⌥⌘B`): an ambient, always-on-top stack of pills that floats over fullscreen apps — one pill per named Ghostty window, plus one per agent that is running or needs you
 - **Jump to a session** (`⌥1`–`⌥9`, `` ⌥` ``): focus the exact Ghostty tab running an agent, from anywhere *(Ghostty only)*
-- **Custom + AI-generated tags**: name any agent freeform, or let Haiku tag it (`tag · project #N`)
+- **Custom tags**: name any agent freeform (`tag · project #N`)
 - **Native macOS notification banners** (optional) on needs-attention / turn-end
 
 See **[docs/features-and-setup.md](docs/features-and-setup.md)** for details on these and how they degrade without Ghostty.
@@ -35,8 +33,7 @@ All Claude Code state lives in `~/.claude/agents.jsonl`. Claude Code hooks appen
 - Xcode Command Line Tools (`swiftc`) — `xcode-select --install`. Full Xcode is not needed.
 - `jq` — `brew install jq`
 - `python3` — used for release checksum verification and the per-user comms service install
-- At least one logged-in agent CLI: `claude` (Claude Code) or `codex`. When both are present,
-  Agent Monitor prefers Claude for local AI labels; Codex is the automatic fallback.
+- At least one agent CLI: `claude` (Claude Code) or `codex`
 - Source builds need network access to download the pinned public comms release, or
   `COMMS_RELEASE_DIR=/path/to/verified-release-files`
 
@@ -64,8 +61,6 @@ The installer:
   - If `jq` produces invalid JSON, the original is left untouched and the script exits non-zero
 - Registers the equivalent supported lifecycle hooks in `~/.codex/hooks.json`
   when Codex is installed, without requiring Claude or creating Claude configuration
-- On Codex-only machines, AI titles, live activity labels, and housekeeping summaries
-  run through the logged-in Codex subscription using isolated, ephemeral, read-only calls
 - **Ghostty integration wizard** (only if Ghostty is installed): prompts to enable jump-to-tab + agent-monitor-owned tab titles, setting Claude's `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` and/or Codex's `tui.terminal_title=[]` for the installed runtimes, then adding `shell-integration-features = no-title` to Ghostty (all with backups). Skips cleanly when Ghostty is absent.
 - Symlinks the app into `~/Applications` so Spotlight finds it
 - Prints next-step instructions for TCC prompts (Automation on first jump; Notifications when first enabled)
@@ -93,31 +88,22 @@ the rows marked **auto**; the rest are listed in its closing message.
 | `open-comms` skills | `~/.claude/skills/open-comms/`, `~/.codex/skills/open-comms/` (`open-comms-v1` when one already existed; a replaced custom skill is backed up under `~/.local/state/comms/skill-backups/`) | manual — `rm -rf` the skill directories |
 | `claude` shell alias (only if you have no `claude` alias/function already) | `# BEGIN/END COMMS CLAUDE ALIAS` block in `~/.zshrc` or `~/.bashrc` (backup `.zshrc.comms-backup-*`) | manual — delete the block |
 
-At runtime the app also creates `~/.claude/agent-monitor-summaries/` (only once summaries
-are enabled) and `~/.claude/agent-monitor-cursor-dismissed.json`; preferences live in
+At runtime the app also creates `~/.claude/agent-monitor-cursor-dismissed.json`; preferences live in
 the `com.local.agentmonitor` UserDefaults domain (`defaults delete com.local.agentmonitor`).
 
 ---
 
 ## Cost & privacy
 
-- **Live session summaries are opt-in.** The housekeeping agent is off by default; turn it on
-  in **Settings → Housekeeping**. When on, it folds each session's new activity through your
-  logged-in `claude` / `codex` subscription (or a metered Anthropic API key, if you put one in
-  `~/.claude/agent-monitor-api-key` and pick that backend). It is incremental, but it is real usage.
-- **Session titles and live "doing now" labels are on by default.** They are short Haiku calls
-  through the same logged-in CLI, throttled per session. Turn them off in **Settings → AI**;
-  **Classic view** also disables summaries entirely.
+- **No model calls.** The app never calls a model and never spends tokens: it only reads
+  local files and renders them.
 - **What it reads:** Claude Code transcripts under `~/.claude/projects/`, Codex rollouts under
   `~/.codex/sessions/`, and Cursor's local SQLite store
   (`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`, read-only; disable in
-  **Settings → Sources**). Excerpts of transcripts are sent to the model only for the AI
-  features above.
+  **Settings → Sources**). Transcript content stays on this machine.
 - **Full Disk Access:** macOS may prompt the first time the app reads transcripts. Denying only
-  disables the AI features.
-- **Where results go:** summaries are stored locally as JSON in `~/.claude/agent-monitor-summaries/`;
-  the optional markdown export goes only to a folder you choose. Nothing is sent to a server
-  run by this project.
+  leaves rows without task text, model and away detection.
+- **Where results go:** nothing is sent to a server run by this project.
 
 ---
 
@@ -143,7 +129,7 @@ Not auto-handled (deliberately):
 - **Ghostty wizard edits** — restore the `.bak.*` copies or remove the lines by hand
 - **TCC permissions** (Full Disk Access etc) — revoke manually in System Settings → Privacy & Security
 - **`settings.json.bak.*` backups** — kept as safety nets, rm them yourself
-- **Summaries** in `~/.claude/agent-monitor-summaries/` and preferences in `com.local.agentmonitor`
+- **Preferences** in `com.local.agentmonitor`
 - **The repo itself** — `rm -rf` or `git clean` manually
 
 ---
@@ -155,32 +141,33 @@ After `./install.sh`, the app sits in your menu/dock and the floating window sta
 ### Window behavior
 
 - **Main window** is a regular, normal-level window — movable by background, standard traffic-light buttons, lives in its own Space like any app window.
-- **Bubbles overlay** is the always-on-top one: a separate non-activating, click-through panel (`canJoinAllSpaces` + `fullScreenAuxiliary`, screen-saver level) that floats over other apps including fullscreen Spaces. Toggle it with the header button or `⌥⌘B`. The two coexist.
+- **Bubbles overlay** is the always-on-top one: a separate non-activating panel, only as large as its pills (`canJoinAllSpaces` + `fullScreenAuxiliary`, screen-saver level), that floats over other apps including fullscreen Spaces. Toggle it with `⌥⌘B` or in Settings. It hides while the main window has focus.
 - **Spotlight-launchable** — installer symlinks `AgentMonitor.app` into `~/Applications`, so `Cmd+Space → "Agent Monitor"` works
-- **Custom dock/Spotlight icon** generated from `assets/icon.png` on every build (auto-padded to square + scaled to all 10 required iconset sizes)
+- **Custom dock/Spotlight icon** generated from `assets/icon.png` on every build (auto-padded to square + scaled to all 10 required iconset sizes). The PNG itself is drawn by the app (`AgentMonitor --render-icon assets/icon.png`, from the mark in `Sources/AppMark.swift`): three orange hexagons on a near-black rounded square
 
-### Header bar
+### Top bar and the Agents screen
 
-Trimmed to the essentials — everything configurable now lives in the Settings page (⚙️).
+The top bar holds the mark (the icon's three hexagons, without the tile), **Agents / Stats / Comms** as text tabs, the current screen's controls and the Settings icon. Stats, Comms and Settings open in place under the bar; **Agents** brings the roster back.
 
-| Icon | Function |
-|---|---|
-| Count badge | Total agents in the list |
-| ▦ grid | Toggle the bubbles overlay (`⌥⌘B`) |
-| 📊 chart | Toggle the stats overlay |
-| ⚙️ gear | Open the **Settings** page |
-| ↻ arrow | Force reload from `agents.jsonl` |
+**Agents** is a list on the left and a card on the right.
+
+- **Group by Window** (default): windows you named come first, each with a rename pencil; then "Other windows", one block per unnamed Ghostty window with a "Name this window" button; then sessions that are in no Ghostty window (Cursor). **State** groups into Needs you / Running / Idle / Empty; **Folder** groups by session folder.
+- A line is a state dot, the name, "folder · what it is doing", and the state word over how long it has lasted. A worker carries a small "worker" (or "worker, not on comms") tag.
+- **Standing roles** are sessions attached to a persistent comms identity (matched by the node's own session record, keyed by comms agent id — never by alias). A persistent identity with no attachment is an **empty role**: hollow ring, "No session attached to this role". Roles that have been quiet for 30 minutes fold into one line per window ("cto, bridge · quiet since this morning"); click it to expand.
+- **The card** shows the selected line: state and "Go to its tab"; a line with machine, folder, tool, window and tab, and when it attached; NOW (the recap, the last prompt, or what it wants plus the pending command); ROLE (first paragraph of `CLAUDE.md`, else `AGENTS.md`, in the session folder); TODAY (one strip of the day's states in proportion, then one total per state); LEDGER (the first `##` section and the last lines of `LEDGER.md`, else the first `*ledger*.md`). "Open file" opens the ledger; "Choose file…" pins another file for that role and "Use the default" undoes it. An empty role's card has "Retire this role", which asks and then runs `comms retire <alias>`.
+- Right-click a line: "Go to its tab", "Name this agent…", "Dismiss session", "Copy session ID".
+
+**View: List | Tiles** switches the Agents screen to tiles: a strip of window tabs ("All" when there is more than one window, shown as one section per window; then each named window; then each window without a name as "Window #N"; an orange dot marks a window where someone needs you), a summary ("2 running, 1 waiting on you") and **Order: Tab order | Status | My order**. Clicking a tile opens that agent's card; "All tiles" or Esc goes back. Each agent of the chosen window is a tile — three across and two rows in view at the default window size, scrolling for more — with its state, folder, recap or last prompt, pending command, and for a standing role the first two lines of its ledger's top section and the last log line. In "My order" tiles show a grip and can be dragged; the order is saved per Ghostty window id and starts from the tab order.
+
+What the app remembers about roles (last folder and window, since when a role is empty, the pinned ledger) is in `~/.claude/agent-monitor-roles.json`, keyed by comms agent id. Role files are read and watched only while their card is on screen and the window is visible.
 
 ### Settings page (⚙️)
 
 A grouped overlay with independent sections:
 
-- **Bubbles** — show overlay · include inactive sessions · corner picker · size
-- **Notifications** — sound alerts · macOS banners · push to phone (auto-disabled with a hint when no push server is configured)
-- **AI** — toggle AI session-title generation (tags are generated on demand via ✨ when naming an agent)
+- **Bubbles** — show overlay · keep named windows when quiet · include inactive sessions · corner picker · size
+- **Notifications** — sound alerts · macOS banners
 - **Sources** — monitor Cursor sessions on/off
-- **Interface** — Classic view (original list, summaries fully off)
-- **Housekeeping** — live session summaries (off by default) · backend · interval · markdown export folder
 - **Comms node** — node status, nickname, broker, peers and grants
 - **Shortcuts** — reference list; jump shortcuts (`⌥1…9`, `` ⌥` ``) are shown only when Ghostty is detected
 
@@ -188,7 +175,7 @@ A grouped overlay with independent sections:
 
 - **Hover** — row highlights, X button becomes opaque
 - **Click X** — appends a `cleared` event, removes the agent
-- **Right-click** — context menu: *Name this agent…* (manual or ✨ AI tag) / *Clear name* / *Dismiss session* / *Copy session ID*
+- **Right-click** — context menu: *Name this agent…* / *Clear name* / *Dismiss session* / *Copy session ID*
 
 ### Statuses
 
@@ -203,17 +190,6 @@ A grouped overlay with independent sections:
 **Sort order within columns:** `needsAttention < running < away < idle < inactive`, then by recency.
 
 The `Stop` hook now maps to `.idle` (not the old `.stopped`). After 5 min of no activity (events OR transcript writes), it auto-decays to `.inactive`. To go back to `.running`, the user just needs to send another prompt (`UserPromptSubmit` resets the timer).
-
-#### Row layout
-
-```
-project-name #1                                   ← cwd basename + sibling index
-0:42 · running · sonnet-4.6                       ← time · status · model alias
-writing Swift app monitor                         ← live status (callout font, white) while running
-                                                    ↳ persistent generated title (caption font, gray) when not
-```
-
-The third metadata token is the **model** in use, parsed from the most recent assistant entry in the transcript (e.g. `sonnet-4.6`, `opus-4.7`, `haiku-4.5`). Falls back to a session ID prefix for brand-new sessions where no transcript exists yet.
 
 #### Status transitions
 
@@ -251,43 +227,15 @@ Timer behavior:
 - Freezes when entering `needs attention` or `stopped`
 - Keeps ticking visually in `away` (treated as "still running, just quiet")
 
-### Stats overlay
+### Stats
 
-Click the 📊 chart icon in the header to overlay a stats sheet on top of the agents view. Tabs at top switch between four time windows:
+Click **Stats** in the top bar. Chips at the right pick the period: **Today** (local midnight to now), **7 days** or **30 days**. The screen fills the window.
 
-- **Daily** — local midnight today to now (uses `Calendar.current`, so timezone follows macOS)
-- **Weekly** — past 7 days
-- **Monthly** — past 30 days
-- **All time** — since the beginning of `agents.jsonl`
+- **Four figures**, each with the previous period beside it: agents worked (total running time), waited on you, sessions started, and the most agents running at once (with when).
+- **Agent time running, by hour** — 24 bars; the busiest hour is orange and labelled, and hovering a bar shows its value.
+- **Where the time went** — the five roles or folders with the most running time.
 
-#### Metrics
-
-| Section | Metric | Notes |
-|---|---|---|
-| Activity | Sessions created | Count of `idle` (SessionStart) events in window |
-| | Steps (turns) | Count of `started` (UserPromptSubmit) events in window |
-| Time totals | Running | Total seconds in `.running` |
-| | Away | Total seconds in `.away` |
-| | Needs attention | Total seconds in `.needsAttention` (excludes post-permission resume) |
-| Per-step averages | Running / step | Total running / step count |
-| | Away / step | Total away / step count |
-| | Needs-att / step | Total needs-attention / step count |
-| Top projects (running) | Top 3 cwds | Sorted by running time, basename only |
-| Concurrency (running) | Max concurrent | Peak number of sessions in `.running` simultaneously |
-| | Time at ≥1..≥5 | Total seconds with that many or more `.running` sessions |
-| Hour-of-day histogram | 24 buckets | Running time bucketed by local hour-of-day, normalized to max |
-
-#### How it computes
-
-A single chronological pass over all events in `agents.jsonl` produces all four windows simultaneously. Per-session state machine tracks transitions; running interval distribution into hour buckets is done at the same time. Live tail handling means in-progress states keep accumulating up to `Date()` — totals grow second-by-second as a session runs.
-
-The 1Hz polling timer that already exists for `.running`/`.away`/`.needsAttention`/`.idle` agents triggers `reload()`, which re-runs the stats compute. So the overlay is always live, no refresh button needed.
-
-**Old-data caveat**: sessions that ran *before* this build don't have synthetic `away_start` / `needs_attention_end` / `inactive_start` events in the log, so:
-- Time between `needs_attention` and `stopped` is fully attributed to needs-attention (under-counts running for permission turns)
-- Quiet stretches during running are attributed to running (over-counts running for long turns)
-
-The two errors partially offset. New sessions going forward have the full event log and produce accurate breakdowns.
+It is computed from `agents.jsonl`, off the main thread, only while the Stats screen is visible, and it reads only the lines appended since the last pass.
 
 ### Multiple tools: Claude Code + Codex + Cursor
 
@@ -299,17 +247,16 @@ Each row carries a small **source tag** (`Claude` / `Cursor`) so you can tell th
 #### Claude Code (built-in, hook-driven)
 
 The original path: hooks append events to `~/.claude/agents.jsonl`, the app reads
-transcripts for titles and live status. Nothing about this changed.
+transcripts for task text, model and activity. Nothing about this changed.
 
 #### Codex (hook-driven)
 
 Codex uses the same event/state pipeline as Claude Code. Global lifecycle hooks
 report session start/end, prompts, permission waits, turn completion, subagents,
 the transcript path, and the controlling TTY. Codex rollout transcripts under
-`~/.codex/sessions/` supply task text and model metadata for titles and summaries.
+`~/.codex/sessions/` supply task text and model metadata.
 Because Codex events land in the shared event log, its sessions contribute to the
-same activity statistics. In the bubble overlay, Claude and Codex use orange and
-blue right-edge stripes respectively; Cursor uses a dashed ring.
+same activity statistics. In the bubble overlay the source is shown in a pill's tooltip.
 
 Codex token-count events also supply live context-window and account rate-limit
 usage. These appear in the main session row and bubble tooltip without widening
@@ -404,76 +351,6 @@ session (`⌥1`–`⌥9`, `` ⌥` ``) and own tab titles. `./install.sh` offers 
 wizard; without Ghostty every other feature works. See
 [docs/features-and-setup.md](docs/features-and-setup.md) for the portability tiers.
 
-### Push notifications (optional)
-
-The 🔔 bell button in the header sends pushes to your phone through an **HTTP MCP server that exposes a `send_push` tool** (see [Wire format](#wire-format)) when:
-
-- A session transitions to **`.needsAttention`** → urgent push: `🟠 <project> needs attention`
-- A session transitions to **`.idle`** from `running` / `away` / `needs_attention` (real turn completion) → info push: `✅ <project> finished`
-
-Skipped: brand-new sessions (`nil → idle`), automatic decay (`idle → inactive`), all other transitions.
-
-#### Configuration
-
-The app reads the push server from `~/.claude.json` at launch: the `mcpServers` entry named `push` by default. Point it at your own server:
-
-```json
-{
-  "mcpServers": {
-    "push": {
-      "type": "http",
-      "url": "https://your-push-server.example/mcp",
-      "headers": {
-        "Authorization": "Bearer <YOUR_TOKEN>"
-      }
-    }
-  }
-}
-```
-
-If your server already has another name in `~/.claude.json`, point the app at it instead:
-
-```bash
-defaults write com.local.agentmonitor agentMonitor.pushServer YOUR_SERVER_NAME
-```
-
-Without a push server the bell stays disabled and everything else works.
-
-#### Button states
-
-- **Configured + on** — `bell.badge.fill` in accent color, sending pushes
-- **Configured + off** — outline `bell` in secondary color, dormant
-- **Not configured** — grayed out + disabled, tooltip explains how to enable
-
-The on/off toggle is persisted to `UserDefaults` so it survives app restarts. The config itself is read once at app launch, so if you edit `~/.claude.json` you must restart the app:
-
-```bash
-pkill -x AgentMonitor && open ~/Applications/AgentMonitor.app
-```
-
-#### Wire format
-
-The app posts JSON-RPC `tools/call` for the `send_push` tool to the configured endpoint:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "id": "<uuid>",
-  "method": "tools/call",
-  "params": {
-    "name": "send_push",
-    "arguments": {
-      "title": "🟠 agent-monitor needs attention",
-      "message": "<live status / last hook message>",
-      "category": "urgent",
-      "source": "agent-monitor"
-    }
-  }
-}
-```
-
-With `Authorization: Bearer <token>`. Failures are silent (logged to `~/.claude/agent-monitor-debug.log` with `push:` prefix).
-
 ---
 
 ## Architecture and internals
@@ -488,8 +365,7 @@ With `Authorization: Bearer <token>`. Failures are silent (logged to `~/.claude/
                                           │ agent-monitor-hook.sh      │
                                           │ - parses Claude's JSON     │
                                           │ - filters idle_prompt      │
-                                          │ - skips internal subproc   │
-                                          │ - appends 1 line of JSON   │
+                                                                                    │ - appends 1 line of JSON   │
                                           └─────────────┬──────────────┘
                                                         ▼
                                           ┌────────────────────────────┐
@@ -501,8 +377,7 @@ With `Authorization: Bearer <token>`. Failures are silent (logged to `~/.claude/
                                           │ AgentMonitor.app           │
                                           │ - replays events           │
                                           │ - reads transcripts        │
-                                          │ - spawns claude -p for AI  │
-                                          │ - renders SwiftUI window   │
+                                                                                    │ - renders SwiftUI window   │
                                           └────────────────────────────┘
 ```
 
@@ -529,11 +404,10 @@ A single bash script registered for 10 Claude Code hooks (and 7 Codex hooks — 
 
 #### Skip conditions (the script exits 0 silently)
 
-1. `AGENT_MONITOR_INTERNAL=1` env var set (our own subprocess)
-2. Empty stdin
-3. Missing `session_id` or `hook_event_name` in the input
-4. `notification_type == idle_prompt` (idle nudge, not real attention)
-5. Unknown hook name
+1. Empty stdin
+2. Missing `session_id` or `hook_event_name` in the input
+3. `notification_type == idle_prompt` (idle nudge, not real attention)
+4. Unknown hook name
 
 #### Event format
 
@@ -553,55 +427,6 @@ To make the event log a complete state-transition timeline, the app writes synth
 | `inactive_start` | `.idle` with no activity for >5 min | Captures abandonment |
 
 These are required for accurate stats — without them, time spent in away/needs-attention vs running can't be cleanly split.
-
-### The AI features
-
-Two independent generators that both shell out to `claude -p --model claude-haiku-4-5` (or the logged-in `codex` CLI on Codex-only machines). Both gated by the AI toggle in Settings.
-
-The third AI feature, **live session summaries** (the housekeeping agent), is opt-in and documented in [docs/housekeeping-agent.md](docs/housekeeping-agent.md).
-
-#### 1. Persistent title (`TitleGenerator`)
-
-**Triggers:** at 3 user messages, then every +20.
-
-**Excerpt sent:** first 2 turns + last 6 turns (capped at 600 chars each), plus latest auto-summary if present (capped at 1200 chars).
-
-**Prompt:**
-> Below is excerpts from a Claude Code session. Generate a concise 5-7 word title summarizing what this session is about. Output ONLY the title — no quotes, no trailing punctuation, no preamble.
-
-**Display:** shows in the row's **subtitle** (caption font, gray) when status is *not* running. Persists across status changes.
-
-#### 2. Live status (`LiveStatusGenerator`)
-
-**Triggers:** status is `.running` AND elapsed run time ≥ 15s, throttled to once per 60s per session.
-
-**Excerpt sent:** last 5 user messages + every assistant turn following each, in order. Plus latest auto-summary if present.
-
-**Prompt:**
-> You are observing an in-progress Claude Code session. Below is the recent context: the last few user messages and Claude's responses, plus an optional earlier summary.
->
-> Generate a concise 5-7 word phrase describing EXACTLY what Claude is doing RIGHT NOW — the most recent action in progress. Use present-continuous, action-focused language (e.g. "writing Swift app", "debugging failing tests", "refactoring auth module").
->
-> IMPORTANT: the phrase will be truncated to ~50 characters when displayed. Front-load the most informative words — the core meaning MUST be conveyed in the first 50 characters even if the rest is cut off.
->
-> Output ONLY the phrase — no quotes, no preamble, no trailing punctuation.
-
-**Display:** **takes over the subtitle slot** (replacing the persistent title) while the session is `.running`. Rendered in **callout font, medium weight, primary color** to visually distinguish from the persistent title (caption, secondary). When status leaves running, the persistent title returns.
-
-#### Subprocess hygiene
-
-Every `claude -p` call from the app:
-- Sets env `AGENT_MONITOR_INTERNAL=1` — the hook script exits early when it sees this, so the side-car subprocess doesn't appear in the monitor as its own session
-- Pins `cwd` to `/tmp` — prevents inheriting a TCC-protected directory (Desktop/Documents/Downloads) and triggering cascading permission prompts
-- Captures stderr to `~/.claude/agent-monitor-debug.log` for diagnostics
-
-#### Output sanitization
-
-Both generators run output through `ClaudeP.sanitizeShortPhrase`:
-- Trim whitespace and newlines
-- Take only the first line
-- Strip wrapping quotes (`"`, `'`, `` ` ``)
-- Strip trailing `.`, `!`, `?`, `…`
 
 ### Smart features and edge cases
 
@@ -632,30 +457,19 @@ This is a heuristic. Limitations:
 
 #### Periodic reload
 
-When any agent is `.running`, a 1Hz `Timer` calls `reload()` so the staleness check and live-status generation re-evaluate even when no new events arrive.
+When any agent is `.running`, a 1Hz `Timer` calls `reload()` so the staleness check re-evaluates even when no new events arrive.
 
-#### Title/excerpt caching
+#### Transcript caching
 
 `TranscriptReader` caches parsed transcript info keyed by file mtime. Re-reads only when the file actually changes, so reloads are fast even with many sessions.
 
-### Tunable constants (in `AgentMonitor.swift`)
+### Tunable constants (in `Sources/Store.swift`)
 
 ```swift
 // AgentStore
 static let awayThresholdSec: TimeInterval = 60      // .running → .away
 static let inactiveThresholdSec: TimeInterval = 300 // .idle → .inactive (5 min)
 static let staleCheckInterval: TimeInterval = 1     // periodic reload while running/away/needsAttention/idle
-
-// LiveStatusGenerator
-static let minRunSeconds: TimeInterval = 5          // gate live status until run is ≥5s
-static let minIntervalSeconds: TimeInterval = 60    // throttle: ≥60s between calls per session
-
-// TranscriptReader
-static let headTurns          = 2                   // title: first N turns
-static let tailTurns          = 6                   // title: last N turns
-static let liveUserMessages   = 5                   // live status: last N user msgs + their assistant turns
-static let perTurnCharCap     = 600                 // truncate each turn's text
-static let summaryCharCap     = 1200                // truncate auto-summary if huge
 ```
 
 ### What's NOT implemented (deliberate choices)
@@ -668,9 +482,8 @@ static let summaryCharCap     = 1200                // truncate auto-summary if 
 
 ### Caveats
 
-- **macOS TCC may prompt for Full Disk Access** the first time the app reads transcripts. Granting helps with AI titles; denying just disables them.
+- **macOS TCC may prompt for Full Disk Access** the first time the app reads transcripts. Denying leaves rows without task text, model and away detection.
 - **Photo Library / Desktop prompts** can fire even though we don't touch them — false positives from macOS being aggressive about locally-signed apps. Click *Don't Allow* every time; the app keeps working.
-- **AI generation depends on `claude` CLI being authed.** If `claude -p` fails (network, auth), titles silently don't update; check `~/.claude/agent-monitor-debug.log`.
 - **Non-Anthropic Claude Code clients are not supported** — the hook payload format and transcript schema are specific to Claude Code.
 - **Cursor is read live from its local SQLite store** (`state.vscdb`), opened read-only. The app never writes to it, but the schema is Cursor's own and undocumented — a future Cursor update could shift it, in which case Cursor rows degrade to empty rather than break the rest of the app. Cursor sessions are surfaced only for the last 12 hours of activity, and per-row dismiss (not hooks) controls visibility.
 
@@ -708,7 +521,7 @@ Then add to `~/.claude/settings.json`:
 }
 ```
 
-The first time you trigger an AI title (or live status), macOS may prompt for **Full Disk Access** (because the app reads transcripts in `~/.claude/projects/`, written by another signed app). Grant or deny — denying just disables AI titles, everything else still works.
+The first time the app reads a transcript, macOS may prompt for **Full Disk Access** (because the app reads transcripts in `~/.claude/projects/`, written by another signed app). Grant or deny — denying just leaves rows without task text, everything else still works.
 
 ### Build modes
 
@@ -726,38 +539,58 @@ NO_LAUNCH=1 ./build.sh # verify without closing/launching the current GUI
 
 | Path | Purpose |
 |---|---|
-| `AgentMonitor.swift` | Main SwiftUI viewer, activity providers, hooks, and session navigation |
-| `CommsNodeClient.swift` | Bounded local CLI/API client and observational event stream |
-| `CommsNodeViews.swift` | Node status, identities, history, pairing, and directional grants |
+| `Sources/Model.swift` | Event log format, `Agent`, `AgentSource`, `AgentStatus`, `CodexUsage`, debug log |
+| `Sources/Store.swift` | `AgentStore`: event log ingest, state machine, staleness, Ghostty tab binding |
+| `Sources/Transcripts.swift` | Transcript text normalization and `TranscriptReader` |
+| `Sources/SessionSources.swift` | `SessionProvider`, the Cursor reader/provider and the Codex reader |
+| `Sources/Stats.swift`, `Sources/StatsView.swift` | Stats computation and the stats overlay |
+| `Sources/MainWindow.swift`, `Sources/SettingsView.swift` | Main window (`ContentView`, `MainView`, `TopBar`) and the settings overlay |
+| `Sources/Roles.swift` | Roster model: roles, workers, empty roles, groupings, role memory, role-file excerpts and their watcher |
+| `Sources/Roster.swift` | The Agents screen's list view and the role card |
+| `Sources/Tiles.swift` | The Agents screen's tiles view |
+| `Sources/Bubbles.swift`, `Sources/HotKeys.swift` | Bubbles overlay (pills, naming card, panel controller) and global hotkeys |
+| `Sources/Pills.swift` | Window names and the pure function that turns agents into the ordered pills |
+| `Sources/Theme.swift` | Palette, type and the small shared pieces (state dot, chip, pill button) |
+| `Sources/Fixtures.swift`, `Sources/Snapshots.swift` | Sample data and `--snapshots <dir>`: renders the screens to PNG without side effects |
+| `Sources/Ghostty.swift`, `Sources/Notifications.swift` | Ghostty bridge and macOS banners |
+| `Sources/App.swift` | `AppDelegate`, menu bar, windows, `Main` |
+| `Sources/CommsNodeClient.swift` | Bounded local CLI/API client and observational event stream |
+| `Sources/CommsNodeViews.swift` | Node status, identities, history, pairing, and directional grants |
 | `comms-release.json` | Pinned comms release, API version, and archive checksums |
 | `build.sh` | Compiles to `.app` bundle, kills prior instance, launches |
 | `hooks/agent-monitor-hook.sh` | The Claude Code hook script |
 | `~/.claude/agents.jsonl` | Event log (the database) |
 | `~/.claude/settings.json` | Where the hooks are registered globally |
-| `~/.claude/projects/*/*.jsonl` | Claude's own per-session transcripts (we read for titles) |
-| `~/.claude/agent-monitor-debug.log` | Hook + `claude -p` debug output |
+| `~/.claude/projects/*/*.jsonl` | Claude's own per-session transcripts (we read for task text, model and activity) |
+| `~/.claude/agent-monitor-roles.json` | Per comms agent id: a role's last folder and window, since when it is empty, its pinned ledger |
+| `~/.claude/agent-monitor-debug.log` | App debug output (notifications, Ghostty) |
 | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | Cursor's SQLite store (read-only; source for Cursor rows) |
 | `~/.claude/agent-monitor-cursor-dismissed.json` | Persisted per-row dismiss state for Cursor sessions |
 
-### Classes (for hacking on this)
+### Source layout (for hacking on this)
 
-| Class | Responsibility |
+Everything is in `Sources/`, one file per concern, compiled together by `build.sh`.
+
+| File | What is in it |
 |---|---|
-| `AgentMonitorApp` | App entry point; configures floating window via `WindowAccessor` |
-| `WindowAccessor` | Bridges SwiftUI to AppKit `NSWindow` to set level/collectionBehavior |
-| `AgentStore` | Reads `agents.jsonl`, applies events, runs staleness, holds generators; owns the `SessionProvider` registry and merges every source into one list |
-| `SessionProvider` | Protocol every non-Claude tool conforms to (currentAgents / focus / dismiss / housekeeping) |
-| `CursorReader` | Read-only SQLite access to Cursor's `state.vscdb` (headers + generating state) |
-| `CursorProvider` | `SessionProvider` for Cursor: WAL-watched polling → `Agent`/`AgentStatus` |
-| `Agent` | Per-session state struct |
-| `AgentEvent` | One line in `agents.jsonl` |
-| `TranscriptReader` | Parses Claude's transcript JSONL with mtime-keyed cache |
-| `TranscriptInfo` | Output of `TranscriptReader.read` |
-| `TitleGenerator` | Persistent title via `claude -p` |
-| `LiveStatusGenerator` | Live "doing now" subtitle via `claude -p` |
-| `ClaudeP` | Shared `claude -p` runner with env tagging, cwd pinning, stderr capture |
-| `ContentView` | Two-column window layout |
-| `AgentRow` | One agent's row: status dot, time, status text, subtitle, hover X, context menu |
+| `App.swift` | Entry point, app delegate, menu bar, main window; the `--snapshots` and `--render-icon` modes |
+| `Model.swift` | Events, agent state, sources, the debug log |
+| `Store.swift` | `AgentStore`: reads `agents.jsonl`, applies events, staleness, Ghostty bindings and tab titles |
+| `Liveness.swift` | When a session with no end event counts as gone |
+| `LoadControl.swift` | Clock pacing, the session-registry watcher, incremental log reads |
+| `Transcripts.swift` | Reads Claude and Codex transcripts incrementally (task text, recap, pending command) |
+| `SessionSources.swift` | Codex and Cursor readers; the `SessionProvider` protocol |
+| `Ghostty.swift` | AppleScript bridge: windows, tabs, focus, titles |
+| `Roles.swift` | Standing roles, workers and empty roles; role files; today's totals; tile windows |
+| `Pills.swift`, `Bubbles.swift`, `HotKeys.swift` | The bubble pills, the overlay panel, the global shortcuts |
+| `MainWindow.swift`, `Roster.swift`, `Tiles.swift` | Top bar, the roster with the role card, the tiles view |
+| `Stats.swift`, `StatsView.swift` | The Stats screen |
+| `Comms.swift`, `CommsView.swift`, `CommsNodeClient.swift`, `CommsNodeViews.swift` | The read-only Comms screen, the node client, machines and permissions |
+| `SettingsView.swift`, `Notifications.swift` | Settings; macOS banners and sound |
+| `Theme.swift`, `AppMark.swift` | Palette, DM Sans, shared pieces; the logo |
+| `Fixtures.swift`, `Snapshots.swift` | Sample data and the offscreen renders of every screen |
+
+`AgentMonitor --snapshots <dir>` renders every screen and bubble state to PNG from sample data and exits without touching sessions, Ghostty, comms or settings. The headless checks in `scripts/validate-*.swift` run in CI.
 
 ### Quick reference
 

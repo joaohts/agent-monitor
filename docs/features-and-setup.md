@@ -3,23 +3,33 @@
 Covers the floating-bubbles / jump-to-session / tagging features and which of
 them are portable across users and terminals.
 
+To check the look without running the app: `AgentMonitor.app/Contents/MacOS/AgentMonitor --snapshots <dir>`
+renders the bubbles, the roster, the role cards, the naming steps and the tiles to PNG from built-in sample data and
+exits. In that mode the app reads no log, registers no hotkey, does not talk to
+Ghostty or the comms node and shows nothing on screen.
+
 ---
 
 ## Feature overview
 
 | Feature | Summary |
 |---|---|
-| **Floating bubbles overlay** | A separate always-on-top, click-through panel showing a bubble per live agent. Coexists with the regular main window (which is a normal-level window). Floats over fullscreen apps on other Spaces. |
-| **Bubble styling** | Status dot (green=running, gray=idle/away, orange=needs-attention), pulse while running, gray capsule background. Source cues add no width: Claude has an orange right-edge stripe, Codex a blue one, and Cursor a dashed ring. |
-| **Bubble size** | Configurable from Settings from 85% to 130%; the default is 108%. Text, dots, spacing, and source stripes scale together. |
-| **Custom names / tags** | Per-session freeform tag. Named bubbles show `tag · project` with the project smaller and omit `#N`; unnamed bubbles keep `project #N`. Right-click a row → "Name this agent…". Persisted to `~/.claude/agent-monitor-names.json`. A named session's Ghostty tab title becomes the name verbatim. Naming precedence: comms-board alias (see below) > custom name > `project #N`. |
+| **Floating bubbles overlay** | A separate always-on-top panel of pills, one stack in a screen corner. The panel is only as large as the pills (it no longer covers the screen), takes no focus, and floats over fullscreen apps on other Spaces. It hides while the Agent Monitor window is the focused window of the active app and returns when you click away; the jump hotkeys keep working meanwhile. |
+| **Bubble styling** | Dark pills, 34 pt high, each with its `⌥` number in a small circle. A state is a dot: green = running, orange = needs you (a permission prompt or an API error), blue = quiet (idle, or running but silent), gray = inactive. An agent pill shows dot, name, ` · Window` when its window is named, and a duration (`0:42` run clock while running, `2 min` while it waits on you). A pill that needs you is taller, has an orange outline and says what it wants on a second line. There is no pulse and no per-pill timer: one shared clock ticks each second only while a running agent is shown, each minute otherwise. The old source cues (Claude/Codex edge stripes, Cursor dashed ring), the comms antenna and the subagent count badge are gone; the source is in the pill's tooltip, and subagents ride with their parent. |
+| **Window groups** | Groups follow the Ghostty window. Right-click an agent pill → "Name this window…" to name the window its tab is in. A named window folds into one pill: number, name, one dot per agent. An agent that is running or needs you steps out as its own pill above its window's pill and steps back in when it goes quiet. When every agent of a named window is inactive the pill stays, dimmed (Settings → "Keep named windows when quiet", on by default; off removes it). The name belongs to that Ghostty window id and is forgotten when the window closes; names are kept in `~/.claude/agent-monitor-window-names.json`. Agents of unnamed windows show one pill each while active, as before. Named windows come first, in the order they were named. |
+| **Bubble menus** | Right-click an agent pill: "Go to its tab", "Name this agent…", "Name this window…" (or "Rename this window…"), "Hide until it runs again". Right-click a window pill: "Rename this window…", "Remove the name". Naming opens a small card next to the pills (Return saves, Esc or a click elsewhere cancels); for a window it lists who is in it. A hidden agent comes back the next time it starts a run or needs you; hiding is forgotten when the app restarts. |
+| **Bubble size** | Configurable from Settings from 85% to 130%; the default is now 100% (34 pt pills). Text, dots and spacing scale together. |
+| **Roster** | The main window's Agents screen: everyone on the left, grouped by Ghostty window (default), state or folder; the selected line's card on the right. Named windows carry a rename pencil; each unnamed window has "Name this window", which turns the heading into a field with the same rule as the bubbles (the name lasts as long as the Ghostty window). A banner says how many agents are waiting on you. |
+| **Standing roles** | The unit is the comms identity. A session whose comms identity is persistent is a standing role (matched through the node's session record, keyed by comms agent id); any other session is a passing worker, named by its comms alias or else its folder. A persistent identity with nothing attached is an empty role and is still listed, in the folder and window it was last seen in; "Retire this role" on its card asks and then runs `comms retire <alias>`. Roles quiet for 30 minutes fold into one line per window. Without comms every session is simply a worker. |
+| **Role card** | NOW: Claude Code's recap (`away_summary` record in the transcript) labelled "RECAP · HH:MM", else your last prompt labelled "LAST PROMPT"; while it needs you, what it wants and the pending command. ROLE: first paragraph of `CLAUDE.md` (else `AGENTS.md`) in the session folder. TODAY: state changes since midnight with their durations. LEDGER: the first `##` section (up to 4 lines) and the last 3 non-empty lines of `LEDGER.md`, else the first `*ledger*.md`; the format is not interpreted. "Choose file…" pins any markdown file as a role's ledger (kept per comms agent id in `~/.claude/agent-monitor-roles.json`). Files are read and watched only while the card is on screen. Codex has no recap record, so it shows the last prompt. |
+| **Tiles** | "View: List \| Tiles" on the Agents top bar. One tab per named window plus "Other windows"; each agent is a tile with its state, folder, recap or last prompt, pending command and (roles only) the top of its ledger and last log line. Order: tab order of the Ghostty window (default), status (needs you, running, idle, empty), or "My order" (drag by the grip; saved per window id in the app's preferences, roles remembered by comms agent id). A role's files are read and watched only while its tile is scrolled into view. |
+| **Custom names / tags** | Per-session freeform name. Right-click a roster line or a pill → "Name this agent…". A named agent's pill shows the name; an unnamed one shows `project #N` in a quieter colour. Persisted to `~/.claude/agent-monitor-names.json`. A named session's Ghostty tab title becomes the name verbatim. Naming precedence: comms-board alias (see below) > `/name` > custom name > `project #N`. |
 | **Source activity statistics** | The Stats overlay filters full-history hook activity by All, Claude, or Codex for every time window. Historical events from before source tagging remain attributed to Claude. Cursor is polled rather than event-logged, so it has no historical filter. |
-| **Codex usage** | Codex token-count events show context-window and rate-limit usage in the main row and bubble tooltip. Stats adds detailed live totals for input, cached input, output, reasoning output, total tokens, highest context fill, rate window, reset time, and plan. |
+| **Codex usage** | Codex token-count events show context-window and rate-limit usage in the bubble tooltip. Stats adds detailed live totals for input, cached input, output, reasoning output, total tokens, highest context fill, rate window, reset time, and plan. |
 | **Comms alias → name** | The local node maps a running Claude/Codex harness session to its agent identity and alias. The viewer uses that immutable session binding for names and receiver status; reused aliases cannot lend their status to an older session. Legacy alias events remain readable during migration. |
-| **AI tag generation** | ✨ in the rename popover calls `claude -p --model claude-haiku-4-5` with the full transcript as context and returns a 1–3 word tag. Reuses the existing `claude -p` runner (OAuth, no API key, tools disabled). |
 | **Native notifications** | macOS Notification Center banners on needs-attention / turn-end, via `UNUserNotificationCenter`. Toolbar toggle, off by default. Requires the app to be code-signed (see "Stable signing" below). |
-| **Expand inactive** | `⌥⌘E` / `moon.zzz` toggle adds inactive sessions to the overlay, rendered smaller + dimmed. |
-| **Jump to session** | `⌥1…9` focus the Nth bubble's Ghostty tab; `` ⌥` `` cycles. Exact: each session is locked to its Ghostty terminal's stable id (reported by the hook). |
+| **Expand inactive** | `⌥⌘E` / Settings → "Include inactive sessions" keeps inactive agents of unnamed windows in the overlay as dimmed pills. (Inactive agents of a named window always show as gray dots on its pill.) |
+| **Jump to session** | `⌥1…9` act on the Nth pill, counting from the top: an agent pill focuses that agent's Ghostty tab, a folded window pill brings that Ghostty window forward on its first tab. Clicking a pill does the same. `` ⌥` `` cycles through the pills. Exact: each session is locked to its Ghostty terminal's stable id (reported by the hook). |
 | **agent-monitor owns the tab title** | Sets the Ghostty tab title — the custom name if one is set, else `project #N` — so the tab matches the bubble. Written directly through the session's tty (OSC), which also resolves the exact tab for ⌥N jump. When a session dies or gets remapped, its old tab is reset to the plain directory name so stale agent titles don't linger. |
 
 ### Hotkeys
@@ -28,8 +38,8 @@ them are portable across users and terminals.
 | `⌥⌘B` | Toggle bubbles overlay | no |
 | `⌥⌘C` | Move overlay to next corner | no |
 | `⌥⌘E` | Expand/collapse inactive sessions | no |
-| `⌥1`…`⌥9` | Jump to bubble N | **yes** |
-| `` ⌥` `` | Cycle to next session | **yes** |
+| `⌥1`…`⌥9` | Jump to pill N (an agent's tab, or a folded window) | **yes** |
+| `` ⌥` `` | Cycle to the next pill | **yes** |
 
 The jump hotkeys use **bare ⌥ + digit**, which on US-style layouts is the
 special-glyph layer (™ £ ¢ …). This is fine when Option is not used to type those
@@ -41,7 +51,7 @@ these hotkeys **when Ghostty is installed**, so non-Ghostty users keep those key
 ## Portability tiers — who benefits
 
 ### Tier 1 — Universal (any user, any terminal)
-Bubbles overlay, styling, custom names/tags, AI tag generation, native
+Bubbles overlay, styling, custom names/tags, native
 notifications, ad-hoc codesign, expand toggle, and the overlay-control hotkeys
 (`⌥⌘B/C/E`). No terminal coupling.
 
@@ -56,6 +66,10 @@ Jump-to-session, tab-title ownership, and the hook's tty capture for Claude Code
   in the same tab.
 - Titles are thereafter written straight through the tty; AppleScript remains
   for listing terminals, jumping, and resetting stale titles.
+- The same listing (one AppleScript pass) reports each window's id and each
+  tab's position, which is what window groups and window names are built on. It
+  runs when a session starts, stops or is remapped and when the app becomes
+  active — not on a timer.
 - The app gates jump hotkeys + `reconcileGhostty()` on `Ghostty.isInstalled`, so
   non-Ghostty users lose no keys and run no pointless AppleScript.
 

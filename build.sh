@@ -56,13 +56,18 @@ if [ -f assets/icon.png ]; then
     make_icon assets/icon.png "$RES_DIR/AppIcon.icns"
 fi
 
+# The app's typeface (DM Sans, SIL Open Font License) and its licence.
+if [ -f assets/fonts/DMSans.ttf ]; then
+    cp assets/fonts/DMSans.ttf assets/fonts/OFL.txt "$RES_DIR/"
+fi
+
 echo "→ compiling..."
 # -O omitted for fast dev builds (~2-3s vs ~15s). Pass RELEASE=1 to opt-in.
 OPT_FLAGS=""
 if [ "${RELEASE:-0}" = "1" ]; then
     OPT_FLAGS="-O"
 fi
-swiftc AgentMonitor.swift CommsNodeClient.swift CommsNodeViews.swift \
+swiftc Sources/*.swift \
     -o "$BIN_DIR/$APP_NAME" \
     -parse-as-library \
     -framework SwiftUI -framework AppKit -framework Carbon -framework UserNotifications \
@@ -76,8 +81,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
     <key>CFBundleName</key><string>AgentMonitor</string>
     <key>CFBundleDisplayName</key><string>Agent Monitor</string>
     <key>CFBundleIdentifier</key><string>com.local.agentmonitor</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>0.1</string>
+    <key>CFBundleVersion</key><string>300</string>
+    <key>CFBundleShortVersionString</key><string>3.0.0</string>
     <key>CFBundleExecutable</key><string>AgentMonitor</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>

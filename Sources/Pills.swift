@@ -1,0 +1,314 @@
+import Foundation
+
+// MARK: - Window names
+
+/// The names the owner gave to Ghostty windows, keyed by Ghostty's window id.
+/// A name belongs to that window and is forgotten when the window no longer
+/// exists. Entries keep the order in which windows were first named: that is
+/// the order of the window pills.
+struct WindowNames: Equatable {
+    struct Entry: Codable, Equatable {
+        let id: String
+        var name: String
+    }
+
+    private(set) var entries: [Entry] = []
+
+    init(_ entries: [Entry] = []) {
+        for e in entries { setName(e.name, for: e.id) }
+    }
+
+    var isEmpty: Bool { entries.isEmpty }
+
+    func name(for windowId: String?) -> String? {
+        guard let windowId, !windowId.isEmpty else { return nil }
+        return entries.first(where: { $0.id == windowId })?.name
+    }
+
+    /// Names or renames a window. An empty name removes the entry.
+    mutating func setName(_ name: String, for windowId: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !windowId.isEmpty else { return }
+        guard !trimmed.isEmpty else { remove(windowId); return }
+        if let i = entries.firstIndex(where: { $0.id == windowId }) {
+            entries[i].name = trimmed
+        } else {
+            entries.append(Entry(id: windowId, name: trimmed))
+        }
+    }
+
+    mutating func remove(_ windowId: String) {
+        entries.removeAll { $0.id == windowId }
+    }
+
+    /// Drops the names of windows that are gone. Returns whether anything
+    /// changed. Call only with the ids of a listing that succeeded.
+    @discardableResult
+    mutating func prune(existing windowIds: Set<String>) -> Bool {
+        let before = entries.count
+        entries.removeAll { !windowIds.contains($0.id) }
+        return entries.count != before
+    }
+
+    static func load(from url: URL) -> WindowNames {
+        guard let data = try? Data(contentsOf: url),
+              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return WindowNames() }
+        return WindowNames(entries)
+    }
+
+    func save(to url: URL) {
+        if let data = try? JSONEncoder().encode(entries) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+}
+
+// MARK: - Bubble pills
+
+struct BubbleSettings: Equatable {
+    /// A named window whose agents are all gray stays as a dimmed pill.
+    var keepNamedWindowsWhenQuiet = true
+    /// Agents of unnamed windows stay (dimmed) after they go gray.
+    var includeInactive = false
+}
+
+/// Whether an agent's session is open on comms, for the small mark on its pill.
+enum CommsMark: Equatable {
+    /// No comms identity attached to the session.
+    case none
+    /// An identity is attached but nothing is receiving for it.
+    case registered
+    /// Open and receiving: a peer message reaches the session.
+    case listening
+}
+
+/// One agent inside a folded window pill.
+struct PillDot: Equatable, Identifiable {
+    let id: String              // agent id
+    let state: DisplayState
+    var comms: CommsMark = .none
+}
+
+/// A named window folded into one pill: its quiet and gray agents as dots.
+struct WindowPill: Equatable {
+    let windowId: String
+    let name: String
+    let dots: [PillDot]
+    /// Every dot is gray.
+    let dimmed: Bool
+    /// Display names of every agent in the window, for "In it now: a, b".
+    let memberNames: [String]
+
+    /// The window's mark: listening when every agent shown as a dot is,
+    /// registered when some are on comms but not all are listening, none when
+    /// nobody in it is on comms.
+    var comms: CommsMark {
+        if dots.isEmpty { return .none }
+        if dots.allSatisfy({ $0.comms == .listening }) { return .listening }
+        return dots.contains { $0.comms != .none } ? .registered : .none
+    }
+}
+
+/// An agent shown by name: stepped out of its named window because it is
+/// running or needs the owner, or living in a window that has no name.
+struct AgentPill: Equatable {
+    let agentId: String
+    let name: String
+    /// The name is the folder default rather than an alias or a given name.
+    let nameIsFolder: Bool
+    let windowId: String?
+    let windowName: String?
+    let state: DisplayState
+    /// What it wants, for the second line of a needs-you pill.
+    let detail: String?
+    let runStartedAt: Date?
+    let accumulatedSeconds: Double
+    /// When the current state began (used for "2 min" on needs-you pills).
+    let since: Date?
+    let source: AgentSource
+    /// Codex context and rate-limit use, for the tooltip ("Context 40% · Limit 12%").
+    let usageNote: String?
+    /// Display names of every agent in the same window ("In it now: a, b").
+    let windowMemberNames: [String]
+    var comms: CommsMark = .none
+
+    /// Tooltip: the tool the session belongs to, what a click does, usage.
+    func help(number: Int?) -> String {
+        var parts = [source.badge, number.map { "Go to its tab (⌥\($0))" } ?? "Go to its tab"]
+        switch comms {
+        case .listening:  parts.append("Comms open")
+        case .registered: parts.append("On comms, not receiving")
+        case .none:       break
+        }
+        if let usageNote { parts.append(usageNote) }
+        return parts.joined(separator: " · ")
+    }
+
+    var dimmed: Bool { state == .gray }
+
+    /// "0:42" while running, "2 min" while it waits on the owner, nothing
+    /// otherwise.
+    func durationText(at now: Date) -> String? {
+        switch state {
+        case .running:
+            var seconds = accumulatedSeconds
+            if let runStartedAt { seconds += now.timeIntervalSince(runStartedAt) }
+            return formatClock(seconds)
+        case .needsYou:
+            guard let since else { return nil }
+            let minutes = Int(max(0, now.timeIntervalSince(since)) / 60)
+            if minutes < 1 { return "now" }
+            return Durations.coarse(Double(minutes * 60))
+        default:
+            return nil
+        }
+    }
+}
+
+enum BubblePill: Equatable, Identifiable {
+    case window(WindowPill)
+    case agent(AgentPill)
+
+    var id: String {
+        switch self {
+        case .window(let w): return "window:" + w.windowId
+        case .agent(let a):  return "agent:" + a.agentId
+        }
+    }
+
+    /// Running or waiting on the owner: its duration is worth a tick a second.
+    var isLive: Bool {
+        if case .agent(let a) = self { return a.state.isActive }
+        return false
+    }
+}
+
+enum BubblePills {
+    /// The ordered list of pills, top to bottom; a pill's number is its
+    /// position plus one.
+    ///
+    /// - Named windows come first, in the order they were named. Each is one
+    ///   folded pill holding a dot per quiet or gray agent, preceded by one
+    ///   pill per agent that is running or needs the owner (needs-you first,
+    ///   then tab order).
+    /// - A named window whose remaining agents are all gray stays as a dimmed
+    ///   pill while `keepNamedWindowsWhenQuiet` is on, and goes otherwise.
+    /// - Agents of unnamed windows (and agents with no known window) follow,
+    ///   one pill each, most urgent first; gray ones only with `includeInactive`.
+    /// - Agents in `hidden` ("hide until it runs again") are left out entirely.
+    /// - Subagents ride with their parent and get neither pill nor dot; one
+    ///   whose parent is gone is treated as an agent of its own.
+    ///
+    /// `names` maps agent id → the name to show (alias, `/name`, given name);
+    /// agents missing from it are named by their folder.
+    static func build(agents: [Agent],
+                      names: [String: String] = [:],
+                      windowNames: WindowNames = WindowNames(),
+                      hidden: Set<String> = [],
+                      comms: [String: CommsMark] = [:],
+                      settings: BubbleSettings = BubbleSettings()) -> [BubblePill] {
+        let ids = Set(agents.map(\.id))
+        let shown = agents.filter { a in
+            if hidden.contains(a.id) { return false }
+            if let parent = a.parentSessionId, ids.contains(parent) { return false }
+            return true
+        }
+        func name(_ a: Agent) -> String {
+            if let n = names[a.id], !n.isEmpty { return n }
+            return a.bubbleTitle
+        }
+        func tabOrder(_ a: Agent, _ b: Agent) -> Bool {
+            let ta = a.tabIndex ?? Int.max, tb = b.tabIndex ?? Int.max
+            if ta != tb { return ta < tb }
+            if a.firstSeen != b.firstSeen { return a.firstSeen < b.firstSeen }
+            return a.id < b.id
+        }
+
+        var byWindow: [String: [Agent]] = [:]
+        var loose: [Agent] = []
+        for a in shown {
+            if let w = a.windowId, windowNames.name(for: w) != nil {
+                byWindow[w, default: []].append(a)
+            } else {
+                loose.append(a)
+            }
+        }
+
+        func agentPill(_ a: Agent, windowName: String?, members: [String]) -> AgentPill {
+            let given = names[a.id].flatMap { $0.isEmpty ? nil : $0 }
+            return AgentPill(
+                agentId: a.id, name: given ?? a.bubbleTitle, nameIsFolder: given == nil,
+                windowId: a.windowId, windowName: windowName,
+                state: a.status.displayState, detail: detail(for: a),
+                runStartedAt: a.runStartedAt, accumulatedSeconds: a.accumulatedSeconds,
+                since: ISO8601.formatter.date(from: a.lastUpdate),
+                source: a.source, usageNote: usageNote(for: a), windowMemberNames: members,
+                comms: comms[a.id] ?? .none)
+        }
+
+        var pills: [BubblePill] = []
+
+        for entry in windowNames.entries {
+            guard let members = byWindow[entry.id]?.sorted(by: tabOrder), !members.isEmpty else { continue }
+            let memberNames = members.map(name)
+            let steppedOut = members.filter { $0.status.displayState.isActive }.sorted { a, b in
+                let na = a.status.displayState == .needsYou, nb = b.status.displayState == .needsYou
+                if na != nb { return na }
+                return tabOrder(a, b)
+            }
+            for a in steppedOut {
+                pills.append(.agent(agentPill(a, windowName: entry.name, members: memberNames)))
+            }
+            let rest = members.filter { !$0.status.displayState.isActive }
+            guard !rest.isEmpty else { continue }
+            let dimmed = rest.allSatisfy { $0.status.displayState == .gray }
+            if dimmed && !settings.keepNamedWindowsWhenQuiet { continue }
+            pills.append(.window(WindowPill(
+                windowId: entry.id, name: entry.name,
+                dots: rest.map { PillDot(id: $0.id, state: $0.status.displayState, comms: comms[$0.id] ?? .none) },
+                dimmed: dimmed, memberNames: memberNames)))
+        }
+
+        // Who shares an unnamed window, so naming it can say "In it now: a, b".
+        var looseByWindow: [String: [Agent]] = [:]
+        for a in loose { if let w = a.windowId { looseByWindow[w, default: []].append(a) } }
+
+        let looseShown = loose
+            .filter { settings.includeInactive || $0.status.displayState != .gray }
+            .sorted { a, b in
+                let pa = bubblePriority(a.status), pb = bubblePriority(b.status)
+                if pa != pb { return pa < pb }
+                if a.firstSeen != b.firstSeen { return a.firstSeen < b.firstSeen }
+                return a.id < b.id
+            }
+        for a in looseShown {
+            let members = a.windowId.flatMap { looseByWindow[$0] }?.sorted(by: tabOrder).map(name) ?? []
+            pills.append(.agent(agentPill(a, windowName: nil, members: members)))
+        }
+        return pills
+    }
+
+    static func usageNote(for a: Agent) -> String? {
+        guard let usage = a.codexUsage else { return nil }
+        var parts: [String] = []
+        if let context = usage.contextPercent { parts.append("Context \(context)%") }
+        if let rate = usage.rateUsedPercent { parts.append("Limit \(Int(rate.rounded()))%") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// What a needs-you agent wants, in one line.
+    static func detail(for a: Agent) -> String? {
+        let message = a.lastMessage?
+            .split(whereSeparator: \.isNewline).first
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        switch a.status {
+        case .needsAttention:
+            return message ?? "Waiting on you"
+        case .apiError:
+            return message.map { "Stopped on an API error: \($0)" } ?? "Stopped on an API error"
+        default:
+            return nil
+        }
+    }
+}

@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-struct NodeStatus: Decodable {
+struct NodeStatus: Decodable, Equatable {
     let version: String
     let apiVersion: Int
     let machineId: String
@@ -22,16 +22,17 @@ struct NodeStatus: Decodable {
     }
 }
 
-struct NodeAgent: Decodable, Identifiable {
+struct NodeAgent: Decodable, Equatable, Identifiable {
     let id: String
     let alias: String
     let persistent: Bool
     let online: Bool
     let scope: String
     let retiredAt: Int64?
+    var createdAt: Int64? = nil
 }
 
-struct NodeSession: Decodable, Identifiable {
+struct NodeSession: Decodable, Equatable, Identifiable {
     let id: String
     let agentId: String
     let harness: String
@@ -39,16 +40,18 @@ struct NodeSession: Decodable, Identifiable {
     let scope: String
     let deliveryTarget: String?
     let endedAt: Int64?
+    /// When the attachment began, in milliseconds.
+    var startedAt: Int64? = nil
 }
 
-struct NodePeer: Decodable, Identifiable {
+struct NodePeer: Decodable, Equatable, Identifiable {
     let machineId: String
     let alias: String
     let publicKey: String
     var id: String { machineId }
 }
 
-struct NodeGrant: Decodable, Identifiable {
+struct NodeGrant: Decodable, Equatable, Identifiable {
     let granteeMachineId: String
     let allowMessages: Bool
     let allowHistory: Bool
@@ -56,7 +59,7 @@ struct NodeGrant: Decodable, Identifiable {
     var id: String { granteeMachineId }
 }
 
-struct NodePresence: Decodable, Identifiable {
+struct NodePresence: Decodable, Equatable, Identifiable {
     let machineId: String
     let peerAlias: String?
     let agentId: String
@@ -67,7 +70,7 @@ struct NodePresence: Decodable, Identifiable {
     var address: String { (peerAlias?.isEmpty == false ? peerAlias! + ":" : "") + alias }
 }
 
-struct NodeMessage: Decodable {
+struct NodeMessage: Decodable, Equatable {
     let id: String
     let senderMachineId: String
     let senderAgentId: String
@@ -77,6 +80,10 @@ struct NodeMessage: Decodable {
     let state: String
     let createdAt: Int64
     let failureCode: String?
+    /// How many times the node has tried to deliver it.
+    var attemptCount: Int? = nil
+    /// "message", or a receipt.
+    var kind: String? = nil
     var stableID: String { senderMachineId + "/" + id }
     var date: Date { Date(timeIntervalSince1970: Double(createdAt) / 1000) }
 }
@@ -256,9 +263,21 @@ final class CommsNodeEventObserver {
     private var output: Pipe?
     private var generation = UUID()
     private let gate = ObserverNotificationGate()
+    // A stream that keeps ending at once (no node, an older node) is retried
+    // ever more slowly, not every three seconds for as long as the app runs.
+    private var restartDelay = CommsNodeEventObserver.firstRestartDelay
+    static let firstRestartDelay: TimeInterval = 3
+    static let longestRestartDelay: TimeInterval = 300
+    /// The wait before the stream is started again: back to the shortest
+    /// after one that lasted, doubled (up to five minutes) after one that
+    /// ended within half a minute.
+    static func nextRestartDelay(after delay: TimeInterval, streamLasted: TimeInterval) -> TimeInterval {
+        streamLasted >= 30 ? firstRestartDelay : min(max(delay, firstRestartDelay) * 2, longestRestartDelay)
+    }
     func start(changed: @escaping () -> Void) {
         guard process == nil else { return }
         let current = UUID(); generation = current
+        let began = Date()
         let child = Process(), pipe = Pipe()
         child.executableURL = CommsNodeClient.binary
         child.arguments = ["--data-dir", CommsNodeClient.dataDirectory, "events", "--json"]
@@ -269,11 +288,16 @@ final class CommsNodeEventObserver {
             if !data.isEmpty { self?.gate.notify(changed) }
         }
         child.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            DispatchQueue.main.async {
                 guard let self, self.generation == current else { return }
-                self.output?.fileHandleForReading.readabilityHandler = nil
-                self.output = nil; self.process = nil
-                changed(); self.start(changed: changed)
+                let delay = self.restartDelay
+                self.restartDelay = Self.nextRestartDelay(after: delay, streamLasted: Date().timeIntervalSince(began))
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.generation == current else { return }
+                    self.output?.fileHandleForReading.readabilityHandler = nil
+                    self.output = nil; self.process = nil
+                    changed(); self.start(changed: changed)
+                }
             }
         }
         do { try child.run(); process = child; output = pipe } catch {
@@ -281,7 +305,7 @@ final class CommsNodeEventObserver {
         }
     }
     func stop() {
-        generation = UUID()
+        generation = UUID(); restartDelay = Self.firstRestartDelay
         output?.fileHandleForReading.readabilityHandler = nil
         if let process, process.isRunning { process.terminate() }
         process = nil; output = nil

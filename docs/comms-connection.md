@@ -186,7 +186,7 @@ keys and message history intact. Remove that separate service only when intended
 ```sh
 bash -n build.sh install.sh scripts/bundle-comms.sh scripts/install-local-comms.sh
 python3 scripts/test-comms-bundle.py
-swiftc CommsNodeClient.swift scripts/validate-comms-client.swift \
+swiftc Sources/CommsNodeClient.swift scripts/validate-comms-client.swift \
   -o /tmp/validate-comms-client && /tmp/validate-comms-client
 COMMS_RELEASE_DIR=/path/to/release NO_LAUNCH=1 ADHOC_SIGN=1 ./build.sh
 ```
