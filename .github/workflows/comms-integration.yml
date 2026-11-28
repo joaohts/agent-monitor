@@ -14,12 +14,24 @@ jobs:
         run: bash -n build.sh install.sh scripts/bundle-comms.sh scripts/install-local-comms.sh
       - name: Client contract and process isolation
         run: |
-          swiftc CommsNodeClient.swift scripts/validate-comms-client.swift -o /tmp/validate-comms-client
+          swiftc Sources/CommsNodeClient.swift scripts/validate-comms-client.swift -o /tmp/validate-comms-client
           /tmp/validate-comms-client
       - name: Codex wake lifecycle and transcript watching
         run: |
-          swiftc -D AGENT_MONITOR_TESTS -parse-as-library AgentMonitor.swift CommsNodeClient.swift CommsNodeViews.swift scripts/validate-codex-wake.swift -o /tmp/validate-codex-wake -framework SwiftUI -framework AppKit -framework Carbon -framework UserNotifications
+          swiftc -D AGENT_MONITOR_TESTS -parse-as-library Sources/*.swift scripts/validate-codex-wake.swift -o /tmp/validate-codex-wake -framework SwiftUI -framework AppKit -framework Carbon -framework UserNotifications
           /tmp/validate-codex-wake
+      - name: Bubble pills, window names and the Ghostty listing parser
+        run: |
+          swiftc -D AGENT_MONITOR_TESTS -parse-as-library Sources/*.swift scripts/validate-bubble-pills.swift -o /tmp/validate-bubble-pills -framework SwiftUI -framework AppKit -framework Carbon -framework UserNotifications
+          /tmp/validate-bubble-pills
+      - name: Roster grouping, tile orders, role-file excerpts and the recap record
+        run: |
+          swiftc -D AGENT_MONITOR_TESTS -parse-as-library Sources/*.swift scripts/validate-roster.swift -o /tmp/validate-roster -framework SwiftUI -framework AppKit -framework Carbon -framework UserNotifications
+          /tmp/validate-roster
+      - name: Clock pace, event log reads, stats history and the session registry watcher
+        run: |
+          swiftc -D AGENT_MONITOR_TESTS -parse-as-library Sources/*.swift scripts/validate-load.swift -o /tmp/validate-load -framework SwiftUI -framework AppKit -framework Carbon -framework UserNotifications
+          /tmp/validate-load
       - name: Release integrity without private credentials
         run: python3 scripts/test-comms-bundle.py
       - name: Migrated skill executable resolution

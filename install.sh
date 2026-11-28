@@ -321,7 +321,7 @@ if [ -d "$GHOSTTY_APP" ]; then
     fi
 else
     echo "==> Ghostty not found — skipping jump-to-tab / tab-title setup."
-    echo "    Core features still work fully: bubbles overlay, custom names, AI tags,"
+    echo "    Core features still work fully: bubbles overlay, custom names,"
     echo "    native notifications, hotkeys to toggle/expand the overlay."
     echo "    Jump-to-tab + tab titles need Ghostty (https://ghostty.org)."
 fi
@@ -351,9 +351,9 @@ The floating window should now be visible. New Claude Code and Codex sessions yo
 start in any terminal will appear in it automatically.
 
 First-launch notes:
-  - On first AI title generation, macOS may prompt for Full Disk Access.
-    Allow → AI titles + live status work.
-    Deny  → basic features still work, no AI titles.
+  - On first transcript read, macOS may prompt for Full Disk Access.
+    Allow → rows show task text and model.
+    Deny  → basic features still work, without them.
   - If Gatekeeper says "cannot verify developer": right-click AgentMonitor.app → Open.
   - Photo Library / Desktop prompts are false positives — click Don't Allow.
 
@@ -364,7 +364,7 @@ Useful paths:
   backup: $BACKUP
   Codex hooks: $CODEX_HOOKS
 
-To rebuild after editing AgentMonitor.swift:
+To rebuild after editing Sources/*.swift:
   ./build.sh
 
 To remove the hooks: edit $SETTINGS or restore from $BACKUP.

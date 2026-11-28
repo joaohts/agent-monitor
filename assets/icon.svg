@@ -1,18 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="147 110 960 960" width="1024" height="1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0B0B0C"/>
-      <stop offset="1" stop-color="#000000"/>
-    </linearGradient>
-    <linearGradient id="hot" x1="0.8" y1="0" x2="0.25" y2="1">
-      <stop offset="0" stop-color="#FF8A0D"/>
-      <stop offset="0.55" stop-color="#F2560B"/>
-      <stop offset="1" stop-color="#E0330A"/>
-    </linearGradient>
-  </defs>
-  <rect x="147" y="110" width="960" height="960" rx="228" fill="url(#bg)"/>
-  <rect x="148" y="111" width="958" height="958" rx="227" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2"/>
-  <polygon points="568.6,425.9 657.0,272.8 833.8,272.8 922.2,425.9 833.8,579.0 657.0,579.0" fill="url(#hot)" stroke="url(#hot)" stroke-width="10" stroke-linejoin="round"/>
-  <polygon points="290.2,590.0 375.7,441.9 546.7,441.9 632.2,590.0 546.7,738.1 375.7,738.1" fill="none" stroke="#F4F4F4" stroke-width="20" stroke-linejoin="round"/>
-  <polygon points="574.4,754.1 659.9,606.0 830.9,606.0 916.4,754.1 830.9,902.2 659.9,902.2" fill="none" stroke="#F4F4F4" stroke-width="20" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Reference drawing. assets/icon.png is rendered by `AgentMonitor --render-icon`
+       (Sources/AppMark.swift), which insets each hexagon instead of stroking it. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#050505"/>
+  <g transform="translate(115.18 78.32) scale(8.6737)" stroke="#050505" stroke-width="2.2">
+    <polygon points="50,50 41.5,64.72 24.5,64.72 16,50 24.5,35.28 41.5,35.28" fill="#F2560B"/>
+    <polygon points="75.5,35.28 67,50 50,50 41.5,35.28 50,20.56 67,20.56" fill="#C24209"/>
+    <polygon points="75.5,64.72 67,79.44 50,79.44 41.5,64.72 50,50 67,50" fill="#8F3007"/>
+  </g>
 </svg>

@@ -1,9 +1,9 @@
 {
   "repository": "joaohts/comms",
-  "version": "v0.2.2",
+  "version": "v0.2.4",
   "api_version": 1,
   "sha256": {
-    "comms_Darwin_amd64.tar.gz": "b5555f0ea7d922fa4e4f7fdb5179b51b1f6405f4072a35341b91200d1e2e1e4b",
-    "comms_Darwin_arm64.tar.gz": "32f4da376448eca1b4abf14eca970e8f16a5f9028a709b0fac833d333119be42"
+    "comms_Darwin_amd64.tar.gz": "6d1004fee228246837701797b1fce57cfbe920861d24ac6d7f3165f719aaa1d8",
+    "comms_Darwin_arm64.tar.gz": "44e70eaa17449d25618d23e9d814de96e434a1f9d0a49ef2dc63abc32ff690d4"
   }
 }

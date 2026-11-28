@@ -2,9 +2,6 @@
 # Claude Code / Codex hook → appends one event to ~/.claude/agents.jsonl
 # Designed to never block or fail Claude Code: silent on errors, always exit 0.
 
-# Skip when invoked by Agent Monitor's own internal subprocesses (e.g., title generator)
-[ -n "${AGENT_MONITOR_INTERNAL:-}" ] && exit 0
-
 OUT="$HOME/.claude/agents.jsonl"
 mkdir -p "$(dirname "$OUT")" 2>/dev/null
 
