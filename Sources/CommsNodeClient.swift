@@ -274,7 +274,20 @@ final class CommsNodeEventObserver {
     static func nextRestartDelay(after delay: TimeInterval, streamLasted: TimeInterval) -> TimeInterval {
         streamLasted >= 30 ? firstRestartDelay : min(max(delay, firstRestartDelay) * 2, longestRestartDelay)
     }
-    func start(changed: @escaping () -> Void) {
+    /// What one chunk of the stream announces: the `type` of each event line
+    /// in it. A line that cannot be read counts as "" (unknown), so its
+    /// receiver treats it as "anything may have changed".
+    static func eventTypes(in data: Data) -> Set<String> {
+        var types: Set<String> = []
+        for line in data.split(separator: UInt8(ascii: "\n")) where !line.isEmpty {
+            let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
+            types.insert(object?["type"] as? String ?? "")
+        }
+        return types
+    }
+    /// `changed` gets the types of the events since it was last called; an
+    /// empty set means the stream itself ended and was started again.
+    func start(changed: @escaping (Set<String>) -> Void) {
         guard process == nil else { return }
         let current = UUID(); generation = current
         let began = Date()
@@ -285,7 +298,7 @@ final class CommsNodeEventObserver {
         child.standardOutput = pipe; child.standardError = FileHandle.nullDevice
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            if !data.isEmpty { self?.gate.notify(changed) }
+            if !data.isEmpty { self?.gate.notify(Self.eventTypes(in: data), changed) }
         }
         child.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
@@ -296,7 +309,7 @@ final class CommsNodeEventObserver {
                     guard let self, self.generation == current else { return }
                     self.output?.fileHandleForReading.readabilityHandler = nil
                     self.output = nil; self.process = nil
-                    changed(); self.start(changed: changed)
+                    changed([]); self.start(changed: changed)
                 }
             }
         }
@@ -316,13 +329,17 @@ final class CommsNodeEventObserver {
 private final class ObserverNotificationGate: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = false
-    func notify(_ changed: @escaping () -> Void) {
+    private var types: Set<String> = []
+    func notify(_ seen: Set<String>, _ changed: @escaping (Set<String>) -> Void) {
         lock.lock()
+        types.formUnion(seen)
         if pending { lock.unlock(); return }
         pending = true; lock.unlock()
         DispatchQueue.main.async {
-            self.lock.lock(); self.pending = false; self.lock.unlock()
-            changed()
+            self.lock.lock(); self.pending = false
+            let all = self.types; self.types = []
+            self.lock.unlock()
+            changed(all)
         }
     }
 }

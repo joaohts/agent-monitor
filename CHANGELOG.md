@@ -12,6 +12,12 @@ Notable user-facing changes to Agent Monitor. Newest first.
   **Settings → Bubbles → Keep named windows when quiet** is now off by default;
   turn it on to keep the dimmed pill (and stable `⌥` numbers).
 - **Bundled comms is now v0.2.5** (agents can send files to each other).
+- **The app no longer overloads the comms node.** It asked the node for its
+  status, agents and sessions on every event, and the node announces every
+  message it moves: on a busy machine that was non-stop, and comms calls from
+  every session took seconds or timed out. Message events now only reload the
+  message list while the Comms screen shows it; other events refresh at most
+  once every two seconds.
 
 ## v3.0.0 — 2026-11-28
 
