@@ -11,6 +11,7 @@ Notable user-facing changes to Agent Monitor. Newest first.
   inactive agent of an unnamed window, and returns when one of them wakes.
   **Settings → Bubbles → Keep named windows when quiet** is now off by default;
   turn it on to keep the dimmed pill (and stable `⌥` numbers).
+- **Bundled comms is now v0.2.5** (agents can send files to each other).
 
 ## v3.0.0 — 2026-11-28
 
