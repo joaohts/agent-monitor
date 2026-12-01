@@ -58,7 +58,12 @@ enum SnapshotMode {
                 }
             },
             Snapshot("bubbles-folded") { BubbleBackdrop(scene: Fixtures.bubblesClients(gray: false)) },
-            Snapshot("bubbles-dimmed") { BubbleBackdrop(scene: Fixtures.bubblesClients(gray: true)) },
+            Snapshot("bubbles-dimmed") {
+                // The dimmed pill only exists with "Keep named windows when quiet" on.
+                var scene = Fixtures.bubblesClients(gray: true)
+                scene.settings.keepNamedWindowsWhenQuiet = true
+                return BubbleBackdrop(scene: scene)
+            },
             Snapshot("bubble-window-menu") {
                 BubbleBackdrop(scene: Fixtures.bubblesClients(gray: false)) {
                     BubbleMenuCard(items: ["Rename this window…", "Remove the name"], highlighted: nil)

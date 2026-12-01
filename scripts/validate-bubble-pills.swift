@@ -104,9 +104,9 @@ struct ValidateBubblePills {
         // ── Named, quiet, then gray ──
         check(labels(Fixtures.bubblesClients(gray: false).pills).last == "[Clients ii]", "named window folds")
         var gray = Fixtures.bubblesClients(gray: true)
-        check(labels(gray.pills).last == "dim [Clients gg]", "all gray: the pill stays, dimmed")
-        gray.settings.keepNamedWindowsWhenQuiet = false
-        check(!labels(gray.pills).contains { $0.contains("Clients") }, "setting off: the all-gray window goes")
+        check(!labels(gray.pills).contains { $0.contains("Clients") }, "all gray: the window goes, like a gray agent")
+        gray.settings.keepNamedWindowsWhenQuiet = true
+        check(labels(gray.pills).last == "dim [Clients gg]", "setting on: the pill stays, dimmed")
         check(labels(gray.pills).contains("[Background iig]"), "a window with a quiet agent is not dimmed")
 
         // ── Everyone stepped out: no window pill left ──

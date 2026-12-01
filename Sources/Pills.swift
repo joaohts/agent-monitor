@@ -67,7 +67,8 @@ struct WindowNames: Equatable {
 
 struct BubbleSettings: Equatable {
     /// A named window whose agents are all gray stays as a dimmed pill.
-    var keepNamedWindowsWhenQuiet = true
+    /// Off by default: it goes, like a gray agent of an unnamed window.
+    var keepNamedWindowsWhenQuiet = false
     /// Agents of unnamed windows stay (dimmed) after they go gray.
     var includeInactive = false
 }
@@ -191,8 +192,8 @@ enum BubblePills {
     ///   folded pill holding a dot per quiet or gray agent, preceded by one
     ///   pill per agent that is running or needs the owner (needs-you first,
     ///   then tab order).
-    /// - A named window whose remaining agents are all gray stays as a dimmed
-    ///   pill while `keepNamedWindowsWhenQuiet` is on, and goes otherwise.
+    /// - A named window whose remaining agents are all gray goes, and stays
+    ///   as a dimmed pill only while `keepNamedWindowsWhenQuiet` is on.
     /// - Agents of unnamed windows (and agents with no known window) follow,
     ///   one pill each, most urgent first; gray ones only with `includeInactive`.
     /// - Agents in `hidden` ("hide until it runs again") are left out entirely.

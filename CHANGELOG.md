@@ -2,6 +2,16 @@
 
 Notable user-facing changes to Agent Monitor. Newest first.
 
+## Unreleased
+
+- **Bubbles sit in their corner again.** In a bottom corner the pills hung
+  higher and higher as sessions came and went: the overlay kept the height of
+  the tallest stack it had ever shown. It now shrinks with the stack.
+- **A named window whose agents are all inactive leaves the bubbles**, like an
+  inactive agent of an unnamed window, and returns when one of them wakes.
+  **Settings → Bubbles → Keep named windows when quiet** is now off by default;
+  turn it on to keep the dimmed pill (and stable `⌥` numbers).
+
 ## v3.0.0 — 2026-11-28
 
 The redesign: bubbles grouped by Ghostty window, a roster of roles with cards built from each role's own files, a tiles view, simplified Stats, a read-only Comms screen, new Settings, a new icon, DM Sans, and no AI calls.

@@ -27,7 +27,7 @@ final class AgentStore: ObservableObject {
         didSet { UserDefaults.standard.set(showInactive, forKey: "agentMonitor.showInactive") }
     }
     // A named window whose agents have all gone gray stays as a dimmed pill.
-    @Published var keepNamedWindowsWhenQuiet: Bool = (UserDefaults.standard.object(forKey: "agentMonitor.keepNamedWindowsWhenQuiet") as? Bool) ?? true {
+    @Published var keepNamedWindowsWhenQuiet: Bool = (UserDefaults.standard.object(forKey: "agentMonitor.keepNamedWindowsWhenQuiet") as? Bool) ?? false {
         didSet { UserDefaults.standard.set(keepNamedWindowsWhenQuiet, forKey: "agentMonitor.keepNamedWindowsWhenQuiet") }
     }
     // "Hide until it runs again": agents the owner sent away from the bubbles.

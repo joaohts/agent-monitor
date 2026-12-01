@@ -644,26 +644,39 @@ final class BubblesController {
                        y: corner.isTop ? visible.maxY - size.height : visible.minY)
     }
 
-    /// Pins the panel in its corner. The hosting view sizes the panel to the
-    /// pill stack by itself, so the panel's own size is the one to trust; the
-    /// size reported through the preference is only used before the panel has
-    /// ever been sized. A change of corner or display glides; everything else
-    /// (first placement, placement while hidden, a size change) is immediate.
+    /// Sizes the panel to the pill stack and pins it in its corner. The
+    /// hosting view only ever grows the panel (the stack is its minimum size,
+    /// and it has no maximum), so the size comes from what the stack reports:
+    /// left to itself the panel kept the height of the tallest stack it ever
+    /// held, and in a bottom corner the pills hung above the corner by the
+    /// height of the pills that had gone. A change of corner or display
+    /// glides; everything else (first placement, placement while hidden, a
+    /// size change) is immediate.
     private func layoutPanel() {
         var size = panel.frame.size
-        if size.width <= 10 || size.height <= 10 {
-            guard contentSize.width > 0, contentSize.height > 0 else { return }
+        if contentSize.width > 0, contentSize.height > 0 {
             size = NSSize(width: ceil(contentSize.width), height: ceil(contentSize.height))
-            panel.setContentSize(size)
+            // Taller than the screen: the panel is clamped to it and the
+            // tail of the stack clips.
+            if let visible = targetScreen()?.visibleFrame {
+                size.width = min(size.width, visible.width)
+                size.height = min(size.height, visible.height)
+            }
         }
-        guard let origin = cornerOrigin(for: size) else { return }
+        guard size.width > 10, size.height > 10, let origin = cornerOrigin(for: size) else { return }
         let placement = "\(store.bubbleCorner.rawValue)|\(store.bubbleDisplay)"
         let moved = lastPlacement != nil && lastPlacement != placement
         lastPlacement = placement
         if moved, panel.isVisible {
+            if panel.frame.size != size { panel.setContentSize(size) }
             glide()
-        } else if !gliding, panel.frame.origin != origin {
-            panel.setFrameOrigin(origin)
+        } else if gliding {
+            // The glide recomputes its destination from the panel's size.
+            if panel.frame.size != size { panel.setContentSize(size) }
+        } else if panel.frame.size != size || panel.frame.origin != origin {
+            // Size and corner in one step, so a shrinking stack does not
+            // show for a frame at its old place.
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
         }
     }
 
