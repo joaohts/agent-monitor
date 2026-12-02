@@ -116,6 +116,29 @@ private struct CommsMarkView: View {
     }
 }
 
+/// How many of an agent's subagents are working: a small outlined count.
+private struct SubagentCount: View {
+    let count: Int
+    let s: CGFloat
+
+    var body: some View {
+        if count > 0 {
+            HStack(spacing: 3 * s) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 9 * s, weight: .semibold))
+                Text("\(count)")
+                    .font(Theme.mono(11 * s))
+            }
+            .foregroundColor(Theme.text2)
+            .padding(.horizontal, 6 * s)
+            .frame(height: 18 * s)
+            .overlay(Capsule().strokeBorder(DisplayState.running.color.opacity(0.7), lineWidth: 1))
+            .fixedSize()
+            .accessibilityLabel(count == 1 ? "1 subagent working" : "\(count) subagents working")
+        }
+    }
+}
+
 /// A named window folded into one pill: number, name, one dot per agent.
 struct WindowPillView: View {
     let pill: WindowPill
@@ -195,6 +218,7 @@ struct AgentPillView: View {
                     .frame(maxWidth: 260 * s, alignment: .leading)
                     .fixedSize()
             }
+            SubagentCount(count: pill.subagents, s: s)
             CommsMarkView(mark: pill.comms, dimmed: pill.dimmed, s: s)
             if let duration = pill.durationText(at: now) {
                 SteadyDigits(text: duration, size: 12 * s, color: Theme.text3)

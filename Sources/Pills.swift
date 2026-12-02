@@ -132,6 +132,8 @@ struct AgentPill: Equatable {
     /// Display names of every agent in the same window ("In it now: a, b").
     let windowMemberNames: [String]
     var comms: CommsMark = .none
+    /// Subagents of this agent that are working right now.
+    var subagents: Int = 0
 
     /// Tooltip: the tool the session belongs to, what a click does, usage.
     func help(number: Int?) -> String {
@@ -141,6 +143,7 @@ struct AgentPill: Equatable {
         case .registered: parts.append("On comms, not receiving")
         case .none:       break
         }
+        if subagents > 0 { parts.append(subagents == 1 ? "1 subagent working" : "\(subagents) subagents working") }
         if let usageNote { parts.append(usageNote) }
         return parts.joined(separator: " · ")
     }
@@ -198,7 +201,10 @@ enum BubblePills {
     ///   one pill each, most urgent first; gray ones only with `includeInactive`.
     /// - Agents in `hidden` ("hide until it runs again") are left out entirely.
     /// - Subagents ride with their parent and get neither pill nor dot; one
-    ///   whose parent is gone is treated as an agent of its own.
+    ///   whose parent is gone is treated as an agent of its own. A parent
+    ///   carries the count of its subagents that are working. While that count
+    ///   is above zero a quiet or gray parent is shown as its own quiet pill:
+    ///   it steps out of its window's pill and is never left out as inactive.
     ///
     /// `names` maps agent id → the name to show (alias, `/name`, given name);
     /// agents missing from it are named by their folder.
@@ -225,6 +231,23 @@ enum BubblePills {
             return a.id < b.id
         }
 
+        // Working subagents per parent, counted through nested subagents.
+        let byId = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var working: [String: Int] = [:]
+        for a in agents where a.status.isWorking {
+            // Climb to the topmost ancestor that is still listed.
+            var top: String? = nil
+            var next = a.parentSessionId, hops = 0
+            while let id = next, let parent = byId[id], hops < 8 {
+                top = id; next = parent.parentSessionId; hops += 1
+            }
+            if let top { working[top, default: 0] += 1 }
+        }
+        /// Shown by name although not active itself: its subagents are working.
+        func carries(_ a: Agent) -> Bool {
+            !a.status.displayState.isActive && (working[a.id] ?? 0) > 0
+        }
+
         var byWindow: [String: [Agent]] = [:]
         var loose: [Agent] = []
         for a in shown {
@@ -240,11 +263,11 @@ enum BubblePills {
             return AgentPill(
                 agentId: a.id, name: given ?? a.bubbleTitle, nameIsFolder: given == nil,
                 windowId: a.windowId, windowName: windowName,
-                state: a.status.displayState, detail: detail(for: a),
+                state: carries(a) ? .idle : a.status.displayState, detail: detail(for: a),
                 runStartedAt: a.runStartedAt, accumulatedSeconds: a.accumulatedSeconds,
                 since: ISO8601.formatter.date(from: a.lastUpdate),
                 source: a.source, usageNote: usageNote(for: a), windowMemberNames: members,
-                comms: comms[a.id] ?? .none)
+                comms: comms[a.id] ?? .none, subagents: working[a.id] ?? 0)
         }
 
         var pills: [BubblePill] = []
@@ -252,15 +275,17 @@ enum BubblePills {
         for entry in windowNames.entries {
             guard let members = byWindow[entry.id]?.sorted(by: tabOrder), !members.isEmpty else { continue }
             let memberNames = members.map(name)
-            let steppedOut = members.filter { $0.status.displayState.isActive }.sorted { a, b in
+            let steppedOut = members.filter { $0.status.displayState.isActive || carries($0) }.sorted { a, b in
                 let na = a.status.displayState == .needsYou, nb = b.status.displayState == .needsYou
                 if na != nb { return na }
+                let ca = carries(a), cb = carries(b)
+                if ca != cb { return cb }
                 return tabOrder(a, b)
             }
             for a in steppedOut {
                 pills.append(.agent(agentPill(a, windowName: entry.name, members: memberNames)))
             }
-            let rest = members.filter { !$0.status.displayState.isActive }
+            let rest = members.filter { !$0.status.displayState.isActive && !carries($0) }
             guard !rest.isEmpty else { continue }
             let dimmed = rest.allSatisfy { $0.status.displayState == .gray }
             if dimmed && !settings.keepNamedWindowsWhenQuiet { continue }
@@ -275,9 +300,10 @@ enum BubblePills {
         for a in loose { if let w = a.windowId { looseByWindow[w, default: []].append(a) } }
 
         let looseShown = loose
-            .filter { settings.includeInactive || $0.status.displayState != .gray }
+            .filter { settings.includeInactive || $0.status.displayState != .gray || carries($0) }
             .sorted { a, b in
-                let pa = bubblePriority(a.status), pb = bubblePriority(b.status)
+                let pa = carries(a) ? bubblePriority(.away) : bubblePriority(a.status)
+                let pb = carries(b) ? bubblePriority(.away) : bubblePriority(b.status)
                 if pa != pb { return pa < pb }
                 if a.firstSeen != b.firstSeen { return a.firstSeen < b.firstSeen }
                 return a.id < b.id

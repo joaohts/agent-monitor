@@ -150,8 +150,39 @@ struct ValidateBubblePills {
         var orphan = Fixtures.agent("sub-2", folder: "elsewhere", status: .running, ranFor: 5)
         orphan.parentSessionId = "gone"; orphan.agentType = "Explore"
         withSub.agents += [sub, orphan]
-        check(labels(withSub.pills) == ["[Work iii]", "[Assistants iiii]", "[Background iig]", "elsewhere ↳ Explore:running"],
-              "subagents get no pill unless orphaned — got \(labels(withSub.pills))")
+        check(labels(withSub.pills) == ["integrator·Work:idle", "[Work ii]", "[Assistants iiii]", "[Background iig]", "elsewhere ↳ Explore:running"],
+              "subagents get no pill unless orphaned; a quiet parent steps out while one works — got \(labels(withSub.pills))")
+        func subagentCount(_ pills: [BubblePill], _ id: String) -> Int? {
+            for case .agent(let a) in pills where a.agentId == id { return a.subagents }
+            return nil
+        }
+        check(subagentCount(withSub.pills, "integrator") == 1, "the parent carries the count of working subagents")
+
+        // A second subagent that has finished is not counted; a gray parent
+        // with a working subagent is shown quiet, even in an unnamed window
+        // with inactive agents left out.
+        var done = Fixtures.agent("sub-3", folder: "webapp", status: .inactive)
+        done.parentSessionId = "integrator"; done.agentType = "Explore"
+        var grayParent = Fixtures.agent("lonely", folder: "lonely", status: .inactive)
+        grayParent.windowId = nil
+        var itsSub = Fixtures.agent("sub-4", folder: "lonely", status: .away)
+        itsSub.parentSessionId = "lonely"; itsSub.agentType = "general-purpose"
+        withSub.agents += [done, grayParent, itsSub]
+        check(subagentCount(withSub.pills, "integrator") == 1, "a finished subagent is not counted")
+        check(labels(withSub.pills).contains("lonely:idle") && subagentCount(withSub.pills, "lonely") == 1,
+              "a gray parent with a working subagent shows as quiet — got \(labels(withSub.pills))")
+        itsSub.status = .inactive
+        withSub.agents = withSub.agents.filter { $0.id != "sub-4" } + [itsSub]
+        check(!labels(withSub.pills).contains { $0.hasPrefix("lonely") },
+              "it leaves again once the subagent has finished — got \(labels(withSub.pills))")
+
+        // A running parent keeps its place and state, with the count.
+        var busy = Fixtures.bubblesWorking
+        var busySub = Fixtures.agent("sub-5", folder: "webapp", status: .running, ranFor: 5)
+        busySub.parentSessionId = "webapp"; busySub.agentType = "Explore"
+        busy.agents.append(busySub)
+        check(labels(busy.pills) == labels(Fixtures.bubblesWorking.pills) && subagentCount(busy.pills, "webapp") == 1,
+              "a running parent is unchanged apart from the count — got \(labels(busy.pills))")
 
         // ── Ids are unique (SwiftUI identity, hotkey numbering) ──
         let ids = Fixtures.bubblesWorking.pills.map(\.id)

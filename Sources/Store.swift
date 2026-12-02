@@ -1147,9 +1147,7 @@ final class AgentStore: ObservableObject {
         // A parent stays at least idle while any of its subagents is still
         // working: it must not go .inactive (and vanish) under them.
         let parentsWithLiveSubagents = Set(agents.compactMap { a -> String? in
-            guard let pid = a.parentSessionId,
-                  a.status == .running || a.status == .away || a.status == .needsAttention
-            else { return nil }
+            guard let pid = a.parentSessionId, a.status.isWorking else { return nil }
             return pid
         })
 

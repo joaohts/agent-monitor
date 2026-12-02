@@ -4,6 +4,10 @@ Notable user-facing changes to Agent Monitor. Newest first.
 
 ## Unreleased
 
+- **Subagents show on their parent again.** An agent pill carries a small
+  count of its subagents that are working. A session that has gone quiet while
+  its subagents work is no longer folded into its window's pill or hidden: it
+  shows as its own quiet pill with the count, and folds back when they finish.
 - **Bubbles sit in their corner again.** In a bottom corner the pills hung
   higher and higher as sessions came and went: the overlay kept the height of
   the tallest stack it had ever shown. It now shrinks with the stack.
