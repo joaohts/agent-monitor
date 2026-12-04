@@ -1,5 +1,70 @@
 import Foundation
 
+// MARK: - A Bash tool call that has started
+
+/// Claude Code fires no hook when the owner allows a tool call at the terminal,
+/// and a long command writes to the transcript only when it ends. What does
+/// show at once is the process Claude starts for the command: a shell on the
+/// session's tty that sources Claude's shell snapshot and carries the command.
+/// Plain values in, a verdict out.
+enum BashToolProcess {
+    /// The part of a command that appears unchanged in that process: its first
+    /// line up to the first single quote (Claude passes the command inside
+    /// single quotes). nil when that is too short to tell commands apart.
+    static func needle(_ command: String?) -> String? {
+        guard var text = command?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if let cut = text.firstIndex(where: { $0 == "'" || $0.isNewline || $0 == "…" }) { text = String(text[..<cut]) }
+        text = String(text.prefix(80)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.count >= 8 ? text : nil
+    }
+
+    /// Whether `listing` (`ps -axww -o tty=,etime=,command=`) shows the command
+    /// running on `tty` for at most `maxAge` seconds.
+    static func running(listing: String, tty: String, needle: String, maxAge: TimeInterval) -> Bool {
+        for line in listing.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 3, fields[0] == Substring(tty),
+                  let age = elapsed(String(fields[1])), age <= maxAge else { continue }
+            let command = fields[2...].joined(separator: " ")
+            if command.contains("/shell-snapshots/") && command.contains(needle) { return true }
+        }
+        return false
+    }
+
+    /// ps's etime: `[[dd-]hh:]mm:ss`.
+    static func elapsed(_ text: String) -> TimeInterval? {
+        var rest = Substring(text)
+        var days = 0.0
+        if let dash = rest.firstIndex(of: "-") {
+            guard let d = Double(rest[..<dash]) else { return nil }
+            days = d
+            rest = rest[rest.index(after: dash)...]
+        }
+        let parts = rest.split(separator: ":", omittingEmptySubsequences: false)
+        guard (2...3).contains(parts.count) else { return nil }
+        var total = 0.0
+        for part in parts {
+            guard let n = Double(part) else { return nil }
+            total = total * 60 + n
+        }
+        return days * 86_400 + total
+    }
+
+    /// The process listing, or nil when ps could not be run.
+    static func listing() -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-axww", "-o", "tty=,etime=,command="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(data: data, encoding: .utf8)
+    }
+}
+
 // MARK: - Sessions whose process is gone
 
 /// Decides when a session that never sent an end event has left for good, so

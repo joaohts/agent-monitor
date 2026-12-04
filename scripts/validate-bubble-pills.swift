@@ -82,9 +82,10 @@ struct ValidateBubblePills {
 
         // ── Unnamed windows ──
         let unnamed = Fixtures.bubblesUnnamedWindow
-        check(Array(labels(unnamed.pills).suffix(2)) == ["acme-logger:running", "globex-logger:running"],
-              "agents of an unnamed window show one by one, after the named windows")
-        if case .agent(let pill)? = unnamed.pills.last {
+        check(Array(labels(unnamed.pills).prefix(2)) == ["acme-logger:running", "globex-logger:running"]
+              && labels(unnamed.pills).dropFirst(2).allSatisfy { $0.hasPrefix("[") },
+              "agents of an unnamed window show one by one, above the folded windows — got \(labels(unnamed.pills))")
+        if case .agent(let pill)? = unnamed.pills.dropFirst().first {
             check(pill.windowMemberNames == ["acme-logger", "globex-logger"], "who is in the window")
             check(pill.windowName == nil && pill.windowId == Fixtures.loggersWindow, "unnamed window carries its id")
         }
@@ -95,11 +96,11 @@ struct ValidateBubblePills {
             if a.id == "globex-logger" { c.status = .idle; c.runStartedAt = nil }
             return c
         }
-        check(Array(labels(quietLoose.pills).suffix(1)) == ["globex-logger:idle"] && quietLoose.pills.count == 4,
-              "unnamed window: idle stays, gray goes")
+        check(Array(labels(quietLoose.pills).prefix(1)) == ["globex-logger:idle"] && quietLoose.pills.count == 4,
+              "unnamed window: idle stays, gray goes — got \(labels(quietLoose.pills))")
         quietLoose.settings.includeInactive = true
-        check(Array(labels(quietLoose.pills).suffix(2)) == ["globex-logger:idle", "acme-logger:gray"],
-              "include inactive brings the gray one back, last")
+        check(Array(labels(quietLoose.pills).prefix(2)) == ["globex-logger:idle", "acme-logger:gray"],
+              "include inactive brings the gray one back, after the idle one — got \(labels(quietLoose.pills))")
 
         // ── Named, quiet, then gray ──
         check(labels(Fixtures.bubblesClients(gray: false).pills).last == "[Clients ii]", "named window folds")
@@ -116,8 +117,9 @@ struct ValidateBubblePills {
             if a.windowId == Fixtures.loggersWindow { c.status = .running; c.runStartedAt = Fixtures.now }
             return c
         }
-        check(Array(labels(allOut.pills).suffix(2)) == ["acme-logger·Clients:running", "globex-logger·Clients:running"],
-              "a window with nobody left folded has no pill of its own")
+        check(Array(labels(allOut.pills).prefix(2)) == ["acme-logger·Clients:running", "globex-logger·Clients:running"]
+              && !labels(allOut.pills).contains { $0.contains("[Clients") },
+              "a window with nobody left folded has no pill of its own — got \(labels(allOut.pills))")
 
         // ── Error states read as needs you; needs-you sorts before running ──
         var errored = Fixtures.bubblesWorking
@@ -150,7 +152,7 @@ struct ValidateBubblePills {
         var orphan = Fixtures.agent("sub-2", folder: "elsewhere", status: .running, ranFor: 5)
         orphan.parentSessionId = "gone"; orphan.agentType = "Explore"
         withSub.agents += [sub, orphan]
-        check(labels(withSub.pills) == ["integrator·Work:idle", "[Work ii]", "[Assistants iiii]", "[Background iig]", "elsewhere ↳ Explore:running"],
+        check(labels(withSub.pills) == ["elsewhere ↳ Explore:running", "integrator·Work:idle", "[Work ii]", "[Assistants iiii]", "[Background iig]"],
               "subagents get no pill unless orphaned; a quiet parent steps out while one works — got \(labels(withSub.pills))")
         func subagentCount(_ pills: [BubblePill], _ id: String) -> Int? {
             for case .agent(let a) in pills where a.agentId == id { return a.subagents }
@@ -183,6 +185,60 @@ struct ValidateBubblePills {
         busy.agents.append(busySub)
         check(labels(busy.pills) == labels(Fixtures.bubblesWorking.pills) && subagentCount(busy.pills, "webapp") == 1,
               "a running parent is unchanged apart from the count — got \(labels(busy.pills))")
+
+        // ── Ranked by state; folded windows at the bottom ──
+        var mixed = Fixtures.bubblesWorking            // integrator, webapp running in Work
+        var waiting = Fixtures.agent("asker", folder: "asker", status: .needsAttention, message: "May I?")
+        waiting.windowId = nil
+        var looseIdle = Fixtures.agent("idler", folder: "idler", status: .idle)
+        looseIdle.windowId = nil
+        var failed = Fixtures.agent("broken", folder: "broken", status: .apiError)
+        failed.windowId = Fixtures.workWindow
+        mixed.agents += [looseIdle, waiting, failed]
+        check(labels(mixed.pills) == ["broken·Work:needsYou", "asker:needsYou", "integrator·Work:running", "webapp·Work:running",
+                                      "idler:idle", "[Work i]", "[Assistants iiii]", "[Background iig]"],
+              "needs-you first wherever it lives, then running, then quiet, folded windows last — got \(labels(mixed.pills))")
+
+        // ── Window names survive a renumbered window and a short listing ──
+        var kept = WindowNames()
+        kept.setName("Work", for: "w1")
+        kept.setName("Jobs", for: "w2")
+        var gone: [String: Date] = [:]
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        check(kept.reconcile(windows: ["w1": ["a", "b"], "w2": ["c"], "w3": ["z"]], now: t0, missing: &gone)
+              && kept.entries.map(\.terminals) == [["a", "b"], ["c"]], "a named window remembers its terminals")
+        check(!kept.reconcile(windows: [:], now: t0, missing: &gone) && gone.isEmpty, "an empty listing (Ghostty not running) changes nothing")
+        check(kept.reconcile(windows: ["w9": ["b", "x"], "w2": ["c"], "w3": ["z"]], now: t0, missing: &gone)
+              && kept.entries.map(\.id) == ["w9", "w2"] && kept.name(for: "w9") == "Work",
+              "a window that comes back under a new id keeps its name — got \(kept.entries)")
+        check(!kept.reconcile(windows: ["w9": ["b", "x"]], now: t0.addingTimeInterval(5), missing: &gone)
+              && kept.name(for: "w2") == "Jobs" && gone["w2"] != nil, "a window missing from one listing keeps its name")
+        _ = kept.reconcile(windows: ["w9": ["b", "x"], "w2": ["c"]], now: t0.addingTimeInterval(60), missing: &gone)
+        check(gone.isEmpty && kept.name(for: "w2") == "Jobs", "back in the listing: no longer counted as missing")
+        _ = kept.reconcile(windows: ["w9": ["b", "x"]], now: t0.addingTimeInterval(100), missing: &gone)
+        check(!kept.reconcile(windows: ["w9": ["b", "x"]], now: t0.addingTimeInterval(100 + WindowNames.forgetAfter - 1), missing: &gone),
+              "still named just before the limit")
+        check(kept.reconcile(windows: ["w9": ["b", "x"]], now: t0.addingTimeInterval(100 + WindowNames.forgetAfter), missing: &gone)
+              && kept.entries.map(\.id) == ["w9"] && gone.isEmpty, "a window gone for good loses its name")
+        check(!kept.reconcile(windows: ["w9": ["b"], "w5": ["x"]], now: t0, missing: &gone) || kept.entries.map(\.id) == ["w9"],
+              "a listed named window never moves to another id")
+        let old = try? JSONDecoder().decode([WindowNames.Entry].self, from: Data(#"[{"id":"w1","name":"Old"}]"#.utf8))
+        check(old?.first?.name == "Old" && old?.first?.terminals == nil, "a names file from before terminals were kept still loads")
+
+        // ── A Bash tool call seen running ──
+        let ps = """
+        ttys009    00:12 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'aws logs filter-log-events --profile x'
+        ttys009    09:00 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'sleep 900 && echo old'
+        ttys004    00:05 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-2.sh && eval 'make everything now'
+        ??      1-02:03:04 /usr/libexec/something
+        """
+        let needle = BashToolProcess.needle("aws  logs filter-log-events --profile x 'quoted'\nmore")
+        check(needle == "aws logs filter-log-events --profile x", "needle: first line up to the first quote — got \(needle ?? "nil")")
+        check(BashToolProcess.running(listing: ps, tty: "ttys009", needle: needle ?? "", maxAge: 20), "the allowed command is seen running")
+        check(!BashToolProcess.running(listing: ps, tty: "ttys009", needle: needle ?? "", maxAge: 10), "a process older than the prompt is not it")
+        check(!BashToolProcess.running(listing: ps, tty: "ttys009", needle: "make everything now", maxAge: 20), "another session's command is not it")
+        check(BashToolProcess.needle("ls -la") == nil && BashToolProcess.needle(nil) == nil, "too short to tell apart: no needle")
+        check(BashToolProcess.elapsed("1-02:03:04") == 93_784 && BashToolProcess.elapsed("00:05") == 5 && BashToolProcess.elapsed("x") == nil, "etime parsed")
 
         // ── Ids are unique (SwiftUI identity, hotkey numbering) ──
         let ids = Fixtures.bubblesWorking.pills.map(\.id)

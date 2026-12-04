@@ -81,8 +81,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
     <key>CFBundleName</key><string>AgentMonitor</string>
     <key>CFBundleDisplayName</key><string>Agent Monitor</string>
     <key>CFBundleIdentifier</key><string>com.local.agentmonitor</string>
-    <key>CFBundleVersion</key><string>300</string>
-    <key>CFBundleShortVersionString</key><string>3.0.0</string>
+    <key>CFBundleVersion</key><string>310</string>
+    <key>CFBundleShortVersionString</key><string>3.1.0</string>
     <key>CFBundleExecutable</key><string>AgentMonitor</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
