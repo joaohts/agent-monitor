@@ -147,6 +147,10 @@ extension AgentStatus {
         }
     }
 
+    /// Doing something now: running, running but silent, or waiting on the
+    /// owner. What counts a subagent as working for its parent.
+    var isWorking: Bool { self == .running || self == .away || self == .needsAttention }
+
     /// The word shown next to the state dot.
     var stateWord: String {
         switch self {

@@ -41,6 +41,17 @@ enum SnapshotMode {
             Snapshot("bubbles-quiet") { BubbleBackdrop(scene: Fixtures.bubblesQuiet) },
             Snapshot("bubbles-needs-you") { BubbleBackdrop(scene: Fixtures.bubblesNeedsYou) },
             Snapshot("bubbles-working") { BubbleBackdrop(scene: Fixtures.bubblesWorking) },
+            // A quiet agent whose subagents are still working steps out of its
+            // window's pill and carries their count.
+            Snapshot("bubbles-subagents") {
+                var scene = Fixtures.bubblesQuiet
+                for n in 1...2 {
+                    var sub = Fixtures.agent("sub-\(n)", folder: "webapp", status: .running, ranFor: 5)
+                    sub.parentSessionId = "integrator"; sub.agentType = "Explore"
+                    scene.agents.append(sub)
+                }
+                return BubbleBackdrop(scene: scene)
+            },
 
             // NameBubble.dc.html: right-click, type the name, folded, dimmed.
             Snapshot("bubble-menu") {
@@ -58,7 +69,12 @@ enum SnapshotMode {
                 }
             },
             Snapshot("bubbles-folded") { BubbleBackdrop(scene: Fixtures.bubblesClients(gray: false)) },
-            Snapshot("bubbles-dimmed") { BubbleBackdrop(scene: Fixtures.bubblesClients(gray: true)) },
+            Snapshot("bubbles-dimmed") {
+                // The dimmed pill only exists with "Keep named windows when quiet" on.
+                var scene = Fixtures.bubblesClients(gray: true)
+                scene.settings.keepNamedWindowsWhenQuiet = true
+                return BubbleBackdrop(scene: scene)
+            },
             Snapshot("bubble-window-menu") {
                 BubbleBackdrop(scene: Fixtures.bubblesClients(gray: false)) {
                     BubbleMenuCard(items: ["Rename this window…", "Remove the name"], highlighted: nil)

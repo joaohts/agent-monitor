@@ -2,6 +2,41 @@
 
 Notable user-facing changes to Agent Monitor. Newest first.
 
+## v3.1.0 — 2026-12-04
+
+- **Bubbles are ranked by state.** Agents that need you are on top, then the
+  running ones, then quiet ones; the folded window pills (windows whose agents
+  are idle) are always at the bottom. `⌥` numbers follow the order.
+- **Window names no longer disappear by themselves.** A name was dropped the
+  moment one listing from Ghostty lacked the window: when Ghostty renumbered
+  it, or was closed for a moment. A name now follows its window to a new id
+  and is forgotten only after the window has been gone for 10 minutes.
+- **"Needs you" clears when you answer.** After a permission prompt was
+  answered at the terminal, a session kept showing "permission required" until
+  the command finished. The app now sees the allowed command start.
+- **Bundled comms is now v0.2.6** (v0.2.5 added sending files between agents): a permission prompt can be answered on the
+  phone and at the terminal at the same time (the phone is asked when you are
+  away, or after a moment when the session's tab is not in front, and stays
+  silent while you look at it), and the comms service no longer runs at low
+  priority, which made every comms call slow on a busy Mac.
+- **Subagents show on their parent again.** An agent pill carries a small
+  count of its subagents that are working. A session that has gone quiet while
+  its subagents work is no longer folded into its window's pill or hidden: it
+  shows as its own quiet pill with the count, and folds back when they finish.
+- **Bubbles sit in their corner again.** In a bottom corner the pills hung
+  higher and higher as sessions came and went: the overlay kept the height of
+  the tallest stack it had ever shown. It now shrinks with the stack.
+- **A named window whose agents are all inactive leaves the bubbles**, like an
+  inactive agent of an unnamed window, and returns when one of them wakes.
+  **Settings → Bubbles → Keep named windows when quiet** is now off by default;
+  turn it on to keep the dimmed pill (and stable `⌥` numbers).
+- **The app no longer overloads the comms node.** It asked the node for its
+  status, agents and sessions on every event, and the node announces every
+  message it moves: on a busy machine that was non-stop, and comms calls from
+  every session took seconds or timed out. Message events now only reload the
+  message list while the Comms screen shows it; other events refresh at most
+  once every two seconds.
+
 ## v3.0.0 — 2026-11-28
 
 The redesign: bubbles grouped by Ghostty window, a roster of roles with cards built from each role's own files, a tiles view, simplified Stats, a read-only Comms screen, new Settings, a new icon, DM Sans, and no AI calls.

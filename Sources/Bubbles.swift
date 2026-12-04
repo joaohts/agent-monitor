@@ -116,6 +116,29 @@ private struct CommsMarkView: View {
     }
 }
 
+/// How many of an agent's subagents are working: a small outlined count.
+private struct SubagentCount: View {
+    let count: Int
+    let s: CGFloat
+
+    var body: some View {
+        if count > 0 {
+            HStack(spacing: 3 * s) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 9 * s, weight: .semibold))
+                Text("\(count)")
+                    .font(Theme.mono(11 * s))
+            }
+            .foregroundColor(Theme.text2)
+            .padding(.horizontal, 6 * s)
+            .frame(height: 18 * s)
+            .overlay(Capsule().strokeBorder(DisplayState.running.color.opacity(0.7), lineWidth: 1))
+            .fixedSize()
+            .accessibilityLabel(count == 1 ? "1 subagent working" : "\(count) subagents working")
+        }
+    }
+}
+
 /// A named window folded into one pill: number, name, one dot per agent.
 struct WindowPillView: View {
     let pill: WindowPill
@@ -195,6 +218,7 @@ struct AgentPillView: View {
                     .frame(maxWidth: 260 * s, alignment: .leading)
                     .fixedSize()
             }
+            SubagentCount(count: pill.subagents, s: s)
             CommsMarkView(mark: pill.comms, dimmed: pill.dimmed, s: s)
             if let duration = pill.durationText(at: now) {
                 SteadyDigits(text: duration, size: 12 * s, color: Theme.text3)
@@ -514,6 +538,11 @@ final class BubblesController {
             onSize: { [weak self] size in
                 Task { @MainActor [weak self] in self?.contentSizeChanged(size) }
             }))
+        // The controller sizes the panel (see `layoutPanel`). Left on, the
+        // hosting view's own minimum size for the window lags a layout pass
+        // behind the stack, and a panel asked to shrink in that gap is
+        // clamped to the old, taller size and stays there.
+        hosting.sizingOptions = [.intrinsicContentSize]
         panel.contentView = hosting
         self.hosting = hosting
 
@@ -574,17 +603,16 @@ final class BubblesController {
         let show = store.bubblesVisible && !pills.isEmpty && !appWindowFocused
         if show {
             if !panel.isVisible {
-                // The pills may have changed while the panel was away, when
-                // no layout pass reports a size: ask for it before showing.
+                // The pills may have changed while the panel was away.
                 model.now = Date()
-                if let fitting = hosting?.fittingSize, fitting.width > 0, fitting.height > 0 {
-                    contentSize = fitting
-                }
-                layoutPanel()
+                fitPanel()
                 panel.orderFrontRegardless()
             } else {
-                layoutPanel()
+                fitPanel()
             }
+            // The stack may not have taken the new pills yet: measure again
+            // once it has, and once the pills' animation is over.
+            fitPanelSoon()
         } else if panel.isVisible {
             panel.orderOut(nil)
         }
@@ -607,7 +635,13 @@ final class BubblesController {
     /// A tick of the shared clock. The main window may have asked for a
     /// faster pace than the pills need; take only the ticks that are theirs.
     private func clockTicked(_ date: Date) {
-        if DurationPace.takes(tick: date, shown: model.now, pace: timerInterval) { model.now = date }
+        guard DurationPace.takes(tick: date, shown: model.now, pace: timerInterval) else { return }
+        model.now = date
+        // A clock that gains a digit widens its pill.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            self.fitPanel()
+        }
     }
 
     /// Keeps the panel's current size and moves it into its corner.
@@ -619,10 +653,29 @@ final class BubblesController {
     private var lastPlacement: String?
     private var gliding = false
 
+    /// The stack reported a size (a change of the pills, of the size slider,
+    /// of a clock's width). The report is a cue to measure, not the measure:
+    /// it does not come for every change.
     private func contentSizeChanged(_ size: CGSize) {
-        guard size != contentSize else { return }
-        contentSize = size
-        if panel.isVisible { layoutPanel() }
+        if panel.isVisible { fitPanel() }
+    }
+
+    /// Measures the pill stack and brings the panel to that size, in its
+    /// corner. Does nothing when it already fits.
+    private func fitPanel() {
+        if let fitting = hosting?.fittingSize, fitting.width > 0, fitting.height > 0 {
+            contentSize = fitting
+        }
+        layoutPanel()
+    }
+
+    private func fitPanelSoon() {
+        for delay in [0.0, 0.35] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.panel.isVisible else { return }
+                self.fitPanel()
+            }
+        }
     }
 
     // The display the overlay lives on: the chosen screen (by localized
@@ -644,26 +697,38 @@ final class BubblesController {
                        y: corner.isTop ? visible.maxY - size.height : visible.minY)
     }
 
-    /// Pins the panel in its corner. The hosting view sizes the panel to the
-    /// pill stack by itself, so the panel's own size is the one to trust; the
-    /// size reported through the preference is only used before the panel has
-    /// ever been sized. A change of corner or display glides; everything else
-    /// (first placement, placement while hidden, a size change) is immediate.
+    /// Sizes the panel to the pill stack and pins it in its corner. The size
+    /// is the one `fitPanel` measured. (Sized by the hosting view, the
+    /// panel only ever grew: it kept the height of the tallest stack it had
+    /// held, and in a bottom corner the pills hung above the corner by the
+    /// height of the pills that had gone.) A change of corner or display
+    /// glides; everything else (first placement, placement while hidden, a
+    /// size change) is immediate.
     private func layoutPanel() {
         var size = panel.frame.size
-        if size.width <= 10 || size.height <= 10 {
-            guard contentSize.width > 0, contentSize.height > 0 else { return }
+        if contentSize.width > 0, contentSize.height > 0 {
             size = NSSize(width: ceil(contentSize.width), height: ceil(contentSize.height))
-            panel.setContentSize(size)
+            // Taller than the screen: the panel is clamped to it and the
+            // tail of the stack clips.
+            if let visible = targetScreen()?.visibleFrame {
+                size.width = min(size.width, visible.width)
+                size.height = min(size.height, visible.height)
+            }
         }
-        guard let origin = cornerOrigin(for: size) else { return }
+        guard size.width > 10, size.height > 10, let origin = cornerOrigin(for: size) else { return }
         let placement = "\(store.bubbleCorner.rawValue)|\(store.bubbleDisplay)"
         let moved = lastPlacement != nil && lastPlacement != placement
         lastPlacement = placement
         if moved, panel.isVisible {
+            if panel.frame.size != size { panel.setContentSize(size) }
             glide()
-        } else if !gliding, panel.frame.origin != origin {
-            panel.setFrameOrigin(origin)
+        } else if gliding {
+            // The glide recomputes its destination from the panel's size.
+            if panel.frame.size != size { panel.setContentSize(size) }
+        } else if panel.frame.size != size || panel.frame.origin != origin {
+            // Size and corner in one step, so a shrinking stack does not
+            // show for a frame at its old place.
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
         }
     }
 

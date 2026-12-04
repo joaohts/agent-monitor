@@ -27,7 +27,7 @@ final class AgentStore: ObservableObject {
         didSet { UserDefaults.standard.set(showInactive, forKey: "agentMonitor.showInactive") }
     }
     // A named window whose agents have all gone gray stays as a dimmed pill.
-    @Published var keepNamedWindowsWhenQuiet: Bool = (UserDefaults.standard.object(forKey: "agentMonitor.keepNamedWindowsWhenQuiet") as? Bool) ?? true {
+    @Published var keepNamedWindowsWhenQuiet: Bool = (UserDefaults.standard.object(forKey: "agentMonitor.keepNamedWindowsWhenQuiet") as? Bool) ?? false {
         didSet { UserDefaults.standard.set(keepNamedWindowsWhenQuiet, forKey: "agentMonitor.keepNamedWindowsWhenQuiet") }
     }
     // "Hide until it runs again": agents the owner sent away from the bubbles.
@@ -238,15 +238,20 @@ final class AgentStore: ObservableObject {
         if listing != ghosttyListing { objectWillChange.send() }
         ghosttyListing = listing
         lastWindowRefresh = Date()
-        // Only a listing that reported an id for every window can prove that a
-        // named window is gone.
+        // Only a listing that reported an id for every window says anything
+        // about which named windows are still there.
         guard listing.windowIdsComplete else { return }
+        var terminals = Dictionary(listing.windows.map { ($0.id, Set<String>()) }, uniquingKeysWith: { a, _ in a })
+        for t in listing.terminals where !t.windowId.isEmpty { terminals[t.windowId, default: []].insert(t.id) }
         var names = windowNames
-        if names.prune(existing: Set(listing.windows.map(\.id))) {
+        if names.reconcile(windows: terminals, now: Date(), missing: &missingWindows) {
             windowNames = names
             windowNames.save(to: windowNamesURL)
         }
     }
+
+    /// Named windows absent from Ghostty's listings, and since when.
+    private var missingWindows: [String: Date] = [:]
 
     /// Stamps each agent with what the store knows from elsewhere: where its
     /// tab sits (through the terminal-id binding) and its comms identity.
@@ -519,6 +524,7 @@ final class AgentStore: ObservableObject {
     // avoid false positives during thinking and tool waits.
     static let awayThresholdSec: TimeInterval = 60      // .running silent for 60s → .away
     static let inactiveThresholdSec: TimeInterval = 300 // .idle inactive for 5min → .inactive
+    static let promptRecheckSec: TimeInterval = 1.5       // while a session waits on a prompt, look for the allowed command
     static let subagentClearAfterStoppedSec: TimeInterval = 300 // subagents: auto-clear 5min after SubagentStop (skip .idle)
     static let statsMinInterval: TimeInterval = 5       // least time between two stats passes
 
@@ -1147,11 +1153,20 @@ final class AgentStore: ObservableObject {
         // A parent stays at least idle while any of its subagents is still
         // working: it must not go .inactive (and vanish) under them.
         let parentsWithLiveSubagents = Set(agents.compactMap { a -> String? in
-            guard let pid = a.parentSessionId,
-                  a.status == .running || a.status == .away || a.status == .needsAttention
-            else { return nil }
+            guard let pid = a.parentSessionId, a.status.isWorking else { return nil }
             return pid
         })
+
+        // Read at most once per pass, and only when a session waits on a prompt.
+        var processListing: String?? = nil
+        func bashToolStarted(_ a: Agent, command: String?, since: Date) -> Bool {
+            guard a.source == .claudeCode, let tty = a.tty, !tty.isEmpty,
+                  let needle = BashToolProcess.needle(command) else { return false }
+            if processListing == nil { processListing = .some(BashToolProcess.listing()) }
+            guard let listing = processListing ?? nil else { return false }
+            return BashToolProcess.running(listing: listing, tty: tty, needle: needle,
+                                           maxAge: now.timeIntervalSince(since) + 2)
+        }
 
         let liveness = livenessFacts()
         for a in agents {
@@ -1229,6 +1244,10 @@ final class AgentStore: ObservableObject {
                 guard let lastUpdateDate = Self.iso8601.date(from: a.lastUpdate) else { continue }
                 if mtime > lastUpdateDate.addingTimeInterval(1.0) {
                     newEvents.append(makeEvent(.needsAttentionEnd, sessionId: a.id))
+                } else if bashToolStarted(a, command: info.pendingCommand, since: lastUpdateDate) {
+                    // Allowed at the terminal and still running: a long
+                    // command writes nothing until it ends.
+                    newEvents.append(makeEvent(.needsAttentionEnd, sessionId: a.id))
                 }
 
             default:
@@ -1284,8 +1303,13 @@ final class AgentStore: ObservableObject {
             // Earliest of the resume-window edge and the 5min inactive cutoff;
             // resume itself is transcript-driven, so we only schedule the cutoff.
             return date(a.lastUpdate)?.addingTimeInterval(Self.inactiveThresholdSec)
+        case .needsAttention:
+            // Nothing announces that a prompt was answered at the terminal:
+            // look again shortly for the command it allowed.
+            guard a.source == .claudeCode, a.tty?.isEmpty == false else { return nil }
+            return Date().addingTimeInterval(Self.promptRecheckSec)
         default:
-            return nil // .needsAttention, .stopped, etc. — no time-based deadline
+            return nil // .stopped, etc. — no time-based deadline
         }
     }
 

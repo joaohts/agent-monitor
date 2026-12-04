@@ -61,13 +61,43 @@ final class CommsNodeModel: ObservableObject {
             } catch { self.error = error.localizedDescription; actionStatus = "" }
         }
     }
+    /// The node announces every message it moves ("messages"), several a
+    /// second on a busy machine. Those change neither the agents nor their
+    /// sessions, so they only reload the message list, and only while the
+    /// Comms screen shows it. Asking the node for everything on each of them
+    /// kept it so busy that its own calls timed out. Any other event asks
+    /// for everything, at most once per `eventRefreshInterval`.
+    static let eventRefreshInterval: TimeInterval = 2
+    private var eventNeedsEverything = false
+    private var lastEventRefresh = Date.distantPast
+    /// Whether events of these types can change the status, agents or
+    /// sessions. An empty set (the stream restarted) or an unknown type can.
+    static func needsEverything(_ types: Set<String>) -> Bool {
+        types.isEmpty || !types.isSubset(of: ["messages"])
+    }
+    /// How long to wait before acting on an event, given when the last one
+    /// was acted on: a short moment to gather a burst, and never sooner than
+    /// the interval after the previous refresh.
+    static func eventDelay(sinceLast elapsed: TimeInterval) -> TimeInterval {
+        max(0.3, eventRefreshInterval - max(0, elapsed))
+    }
     private func observe() {
-        eventObserver.start { [weak self] in
+        eventObserver.start { [weak self] types in
             guard let self else { return }
-            self.eventRefresh?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.refresh() }
+            if Self.needsEverything(types) { self.eventNeedsEverything = true }
+            // One pass is already on its way: it will cover this event too.
+            guard self.eventRefresh == nil else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.eventRefresh = nil
+                self.lastEventRefresh = Date()
+                let everything = self.eventNeedsEverything
+                self.eventNeedsEverything = false
+                if everything { self.refresh() } else if self.watchingHistory { self.loadToday() }
+            }
             self.eventRefresh = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+            let delay = Self.eventDelay(sinceLast: Date().timeIntervalSince(self.lastEventRefresh))
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
     func stopObserving() { eventObserver.stop() }

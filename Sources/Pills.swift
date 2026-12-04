@@ -8,8 +8,12 @@ import Foundation
 /// the order of the window pills.
 struct WindowNames: Equatable {
     struct Entry: Codable, Equatable {
-        let id: String
+        var id: String
         var name: String
+        /// Ghostty's ids of the terminals last seen in the window. Ghostty's
+        /// window id can change while the window lives on; its terminals keep
+        /// theirs, so they are how a renumbered window is recognised.
+        var terminals: [String]? = nil
     }
 
     private(set) var entries: [Entry] = []
@@ -50,6 +54,58 @@ struct WindowNames: Equatable {
         return entries.count != before
     }
 
+    /// How long a named window may be missing from Ghostty's listings before
+    /// its name is forgotten.
+    static let forgetAfter: TimeInterval = 600
+
+    /// Brings the names in line with a listing of Ghostty's windows (window id
+    /// → ids of its terminals). Returns whether anything changed.
+    ///
+    /// - A named window that is listed remembers its current terminals.
+    /// - A named window that is not listed, while an unnamed listed window
+    ///   holds some of its terminals, is that window under a new id: the name
+    ///   moves to it.
+    /// - Otherwise the window counts as missing since `missing[id]`; its name
+    ///   goes only after `forgetAfter` of unbroken absence, so one short or
+    ///   odd listing cannot take a name away.
+    /// - A listing with no window at all (Ghostty not running) changes nothing.
+    @discardableResult
+    mutating func reconcile(windows: [String: Set<String>], now: Date,
+                            missing: inout [String: Date]) -> Bool {
+        guard !windows.isEmpty else { return false }
+        let before = entries
+        var taken = Set(entries.map(\.id).filter { windows[$0] != nil })
+        for i in entries.indices {
+            let id = entries[i].id
+            if let terminals = windows[id] {
+                missing[id] = nil
+                if !terminals.isEmpty { entries[i].terminals = terminals.sorted() }
+                continue
+            }
+            let known = Set(entries[i].terminals ?? [])
+            let moved = windows
+                .filter { !taken.contains($0.key) && !known.isDisjoint(with: $0.value) }
+                .max { a, b in
+                    let ca = known.intersection(a.value).count, cb = known.intersection(b.value).count
+                    return ca != cb ? ca < cb : a.key > b.key
+                }
+            if let moved {
+                missing[id] = nil
+                taken.insert(moved.key)
+                entries[i].id = moved.key
+                entries[i].terminals = moved.value.sorted()
+            } else if missing[id] == nil {
+                missing[id] = now
+            }
+        }
+        entries.removeAll { entry in
+            guard let since = missing[entry.id], now.timeIntervalSince(since) >= Self.forgetAfter else { return false }
+            missing[entry.id] = nil
+            return true
+        }
+        return entries != before
+    }
+
     static func load(from url: URL) -> WindowNames {
         guard let data = try? Data(contentsOf: url),
               let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return WindowNames() }
@@ -67,7 +123,8 @@ struct WindowNames: Equatable {
 
 struct BubbleSettings: Equatable {
     /// A named window whose agents are all gray stays as a dimmed pill.
-    var keepNamedWindowsWhenQuiet = true
+    /// Off by default: it goes, like a gray agent of an unnamed window.
+    var keepNamedWindowsWhenQuiet = false
     /// Agents of unnamed windows stay (dimmed) after they go gray.
     var includeInactive = false
 }
@@ -131,6 +188,8 @@ struct AgentPill: Equatable {
     /// Display names of every agent in the same window ("In it now: a, b").
     let windowMemberNames: [String]
     var comms: CommsMark = .none
+    /// Subagents of this agent that are working right now.
+    var subagents: Int = 0
 
     /// Tooltip: the tool the session belongs to, what a click does, usage.
     func help(number: Int?) -> String {
@@ -140,6 +199,7 @@ struct AgentPill: Equatable {
         case .registered: parts.append("On comms, not receiving")
         case .none:       break
         }
+        if subagents > 0 { parts.append(subagents == 1 ? "1 subagent working" : "\(subagents) subagents working") }
         if let usageNote { parts.append(usageNote) }
         return parts.joined(separator: " · ")
     }
@@ -187,17 +247,22 @@ enum BubblePills {
     /// The ordered list of pills, top to bottom; a pill's number is its
     /// position plus one.
     ///
-    /// - Named windows come first, in the order they were named. Each is one
-    ///   folded pill holding a dot per quiet or gray agent, preceded by one
-    ///   pill per agent that is running or needs the owner (needs-you first,
-    ///   then tab order).
-    /// - A named window whose remaining agents are all gray stays as a dimmed
-    ///   pill while `keepNamedWindowsWhenQuiet` is on, and goes otherwise.
-    /// - Agents of unnamed windows (and agents with no known window) follow,
-    ///   one pill each, most urgent first; gray ones only with `includeInactive`.
+    /// - Agents shown by name come first, ranked by state: needs the owner,
+    ///   running, quiet with subagents working, quiet, gray. Those are the
+    ///   agents of named windows that are running or need the owner, and the
+    ///   agents of unnamed windows (and of no known window); gray ones of
+    ///   unnamed windows only with `includeInactive`. Within a rank: named
+    ///   windows in naming order and tab order, then the rest, oldest first.
+    /// - Named windows follow at the bottom, in the order they were named:
+    ///   each one folded pill holding a dot per quiet or gray agent.
+    /// - A named window whose remaining agents are all gray goes, and stays
+    ///   as a dimmed pill only while `keepNamedWindowsWhenQuiet` is on.
     /// - Agents in `hidden` ("hide until it runs again") are left out entirely.
     /// - Subagents ride with their parent and get neither pill nor dot; one
-    ///   whose parent is gone is treated as an agent of its own.
+    ///   whose parent is gone is treated as an agent of its own. A parent
+    ///   carries the count of its subagents that are working. While that count
+    ///   is above zero a quiet or gray parent is shown as its own quiet pill:
+    ///   it steps out of its window's pill and is never left out as inactive.
     ///
     /// `names` maps agent id → the name to show (alias, `/name`, given name);
     /// agents missing from it are named by their folder.
@@ -224,6 +289,23 @@ enum BubblePills {
             return a.id < b.id
         }
 
+        // Working subagents per parent, counted through nested subagents.
+        let byId = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var working: [String: Int] = [:]
+        for a in agents where a.status.isWorking {
+            // Climb to the topmost ancestor that is still listed.
+            var top: String? = nil
+            var next = a.parentSessionId, hops = 0
+            while let id = next, let parent = byId[id], hops < 8 {
+                top = id; next = parent.parentSessionId; hops += 1
+            }
+            if let top { working[top, default: 0] += 1 }
+        }
+        /// Shown by name although not active itself: its subagents are working.
+        func carries(_ a: Agent) -> Bool {
+            !a.status.displayState.isActive && (working[a.id] ?? 0) > 0
+        }
+
         var byWindow: [String: [Agent]] = [:]
         var loose: [Agent] = []
         for a in shown {
@@ -239,31 +321,37 @@ enum BubblePills {
             return AgentPill(
                 agentId: a.id, name: given ?? a.bubbleTitle, nameIsFolder: given == nil,
                 windowId: a.windowId, windowName: windowName,
-                state: a.status.displayState, detail: detail(for: a),
+                state: carries(a) ? .idle : a.status.displayState, detail: detail(for: a),
                 runStartedAt: a.runStartedAt, accumulatedSeconds: a.accumulatedSeconds,
                 since: ISO8601.formatter.date(from: a.lastUpdate),
                 source: a.source, usageNote: usageNote(for: a), windowMemberNames: members,
-                comms: comms[a.id] ?? .none)
+                comms: comms[a.id] ?? .none, subagents: working[a.id] ?? 0)
         }
 
-        var pills: [BubblePill] = []
+        var named: [(rank: Int, pill: BubblePill)] = []
+        var windows: [BubblePill] = []
+        func rank(_ a: Agent) -> Int {
+            carries(a) ? bubblePriority(.away) : bubblePriority(a.status)
+        }
 
         for entry in windowNames.entries {
             guard let members = byWindow[entry.id]?.sorted(by: tabOrder), !members.isEmpty else { continue }
             let memberNames = members.map(name)
-            let steppedOut = members.filter { $0.status.displayState.isActive }.sorted { a, b in
+            let steppedOut = members.filter { $0.status.displayState.isActive || carries($0) }.sorted { a, b in
                 let na = a.status.displayState == .needsYou, nb = b.status.displayState == .needsYou
                 if na != nb { return na }
+                let ca = carries(a), cb = carries(b)
+                if ca != cb { return cb }
                 return tabOrder(a, b)
             }
             for a in steppedOut {
-                pills.append(.agent(agentPill(a, windowName: entry.name, members: memberNames)))
+                named.append((rank(a), .agent(agentPill(a, windowName: entry.name, members: memberNames))))
             }
-            let rest = members.filter { !$0.status.displayState.isActive }
+            let rest = members.filter { !$0.status.displayState.isActive && !carries($0) }
             guard !rest.isEmpty else { continue }
             let dimmed = rest.allSatisfy { $0.status.displayState == .gray }
             if dimmed && !settings.keepNamedWindowsWhenQuiet { continue }
-            pills.append(.window(WindowPill(
+            windows.append(.window(WindowPill(
                 windowId: entry.id, name: entry.name,
                 dots: rest.map { PillDot(id: $0.id, state: $0.status.displayState, comms: comms[$0.id] ?? .none) },
                 dimmed: dimmed, memberNames: memberNames)))
@@ -274,18 +362,23 @@ enum BubblePills {
         for a in loose { if let w = a.windowId { looseByWindow[w, default: []].append(a) } }
 
         let looseShown = loose
-            .filter { settings.includeInactive || $0.status.displayState != .gray }
+            .filter { settings.includeInactive || $0.status.displayState != .gray || carries($0) }
             .sorted { a, b in
-                let pa = bubblePriority(a.status), pb = bubblePriority(b.status)
+                let pa = carries(a) ? bubblePriority(.away) : bubblePriority(a.status)
+                let pb = carries(b) ? bubblePriority(.away) : bubblePriority(b.status)
                 if pa != pb { return pa < pb }
                 if a.firstSeen != b.firstSeen { return a.firstSeen < b.firstSeen }
                 return a.id < b.id
             }
         for a in looseShown {
             let members = a.windowId.flatMap { looseByWindow[$0] }?.sorted(by: tabOrder).map(name) ?? []
-            pills.append(.agent(agentPill(a, windowName: nil, members: members)))
+            named.append((rank(a), .agent(agentPill(a, windowName: nil, members: members))))
         }
-        return pills
+        // Stable: equal ranks keep the order they were collected in.
+        let ranked = named.enumerated().sorted { a, b in
+            a.element.rank != b.element.rank ? a.element.rank < b.element.rank : a.offset < b.offset
+        }
+        return ranked.map(\.element.pill) + windows
     }
 
     static func usageNote(for a: Agent) -> String? {

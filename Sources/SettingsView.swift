@@ -14,7 +14,7 @@ struct SettingsModel: Equatable {
 
     // Bubbles
     var showBubbles = true
-    var keepNamedWindows = true
+    var keepNamedWindows = false
     var showGrayAgents = false
     var corner: BubbleCorner = .topRight
     /// The chosen display's name; empty is the main display.

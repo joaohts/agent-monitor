@@ -23,6 +23,18 @@ struct ValidateLoad {
 
     @MainActor
     static func main() {
+        // ── Comms events: message traffic does not ask the node for everything ──
+        let chunk = Data("{\"type\":\"messages\"}\n{\"type\":\"messages\"}\n".utf8)
+        check(CommsNodeEventObserver.eventTypes(in: chunk) == ["messages"], "event types are read from the stream")
+        check(CommsNodeEventObserver.eventTypes(in: Data("{\"type\":\"agents\"}\nhalf a li".utf8)) == ["agents", ""],
+              "a line that cannot be read counts as unknown")
+        check(!CommsNodeModel.needsEverything(["messages"]), "messages alone: agents and sessions are not asked for")
+        check(CommsNodeModel.needsEverything(["messages", "agents"]), "an agents event asks for everything")
+        check(CommsNodeModel.needsEverything([""]), "an unknown event asks for everything")
+        check(CommsNodeModel.needsEverything([]), "a restarted stream asks for everything")
+        check(CommsNodeModel.eventDelay(sinceLast: 100) == 0.3, "a lone event is acted on after a short moment")
+        check(CommsNodeModel.eventDelay(sinceLast: 0.5) == 1.5, "events in a row: one refresh per interval")
+
         // ── The clock runs at the fastest pace anyone asked for, or not at all ──
         check(DurationPace.clock(wants: []) == 0, "nobody asks: stopped")
         check(DurationPace.clock(wants: [0, 0]) == 0, "everyone hidden: stopped")
