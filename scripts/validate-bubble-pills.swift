@@ -226,17 +226,23 @@ struct ValidateBubblePills {
         check(old?.first?.name == "Old" && old?.first?.terminals == nil, "a names file from before terminals were kept still loads")
 
         // ── A Bash tool call seen running ──
+        // As ps prints it: the command's shell has no terminal ("??") and is a
+        // child of the Claude process that sits on the session's tty.
         let ps = """
-        ttys009    00:12 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'aws logs filter-log-events --profile x'
-        ttys009    09:00 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'sleep 900 && echo old'
-        ttys004    00:05 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-2.sh && eval 'make everything now'
-        ??      1-02:03:04 /usr/libexec/something
+          900   800 ttys009 07-02:37:37 /Users/x/.local/bin/claude --mcp-config {}
+          901   800 ttys004    03:00:00 /Users/x/.local/bin/claude
+         1001   900 ??            00:12 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'aws logs filter-log-events --profile x'
+         1002   900 ??            09:00 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'sleep 900 && echo old'
+         1003   901 ??            00:05 /bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-2.sh && eval 'make everything now'
+         1004     1 ??       1-02:03:04 /usr/libexec/something
         """
         let needle = BashToolProcess.needle("aws  logs filter-log-events --profile x 'quoted'\nmore")
         check(needle == "aws logs filter-log-events --profile x", "needle: first line up to the first quote — got \(needle ?? "nil")")
         check(BashToolProcess.running(listing: ps, tty: "ttys009", needle: needle ?? "", maxAge: 20), "the allowed command is seen running")
         check(!BashToolProcess.running(listing: ps, tty: "ttys009", needle: needle ?? "", maxAge: 10), "a process older than the prompt is not it")
         check(!BashToolProcess.running(listing: ps, tty: "ttys009", needle: "make everything now", maxAge: 20), "another session's command is not it")
+        check(BashToolProcess.running(listing: ps, tty: "ttys004", needle: "make everything now", maxAge: 20), "found through its Claude parent, though it has no terminal")
+        check(!BashToolProcess.running(listing: ps, tty: "ttys001", needle: needle ?? "", maxAge: 20), "a session with no Claude process on its tty sees nothing")
         check(BashToolProcess.needle("ls -la") == nil && BashToolProcess.needle(nil) == nil, "too short to tell apart: no needle")
         check(BashToolProcess.elapsed("1-02:03:04") == 93_784 && BashToolProcess.elapsed("00:05") == 5 && BashToolProcess.elapsed("x") == nil, "etime parsed")
 

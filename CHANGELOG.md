@@ -2,6 +2,15 @@
 
 Notable user-facing changes to Agent Monitor. Newest first.
 
+## v3.1.1 — 2026-12-09
+
+- **"Needs you" now really clears when you answer.** The 3.1.0 check looked for
+  the allowed command in the session's terminal, but Claude starts commands
+  with no terminal attached, so it never matched and the pill stayed until the
+  command finished (up to two minutes on long commands). The app now finds the
+  command through the session's own Claude process. Tools that are not shell
+  commands still clear when they finish.
+
 ## v3.1.0 — 2026-12-04
 
 - **Bubbles are ranked by state.** Agents that need you are on top, then the

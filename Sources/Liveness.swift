@@ -4,8 +4,10 @@ import Foundation
 
 /// Claude Code fires no hook when the owner allows a tool call at the terminal,
 /// and a long command writes to the transcript only when it ends. What does
-/// show at once is the process Claude starts for the command: a shell on the
-/// session's tty that sources Claude's shell snapshot and carries the command.
+/// show at once is the process Claude starts for the command: a child of the
+/// session's Claude process that sources Claude's shell snapshot and carries
+/// the command. That child has no terminal of its own (ps shows `??`), so it
+/// is found through its parent, the Claude process on the session's tty.
 /// Plain values in, a verdict out.
 enum BashToolProcess {
     /// The part of a command that appears unchanged in that process: its first
@@ -18,17 +20,24 @@ enum BashToolProcess {
         return text.count >= 8 ? text : nil
     }
 
-    /// Whether `listing` (`ps -axww -o tty=,etime=,command=`) shows the command
-    /// running on `tty` for at most `maxAge` seconds.
+    /// Whether `listing` (`ps -axww -o pid=,ppid=,tty=,etime=,command=`) shows
+    /// the command running, for at most `maxAge` seconds, as a child of a
+    /// Claude process on `tty`.
     static func running(listing: String, tty: String, needle: String, maxAge: TimeInterval) -> Bool {
+        var claude = Set<Substring>()
+        var candidates: [Substring] = []   // parent pids of young shells carrying the command
         for line in listing.split(whereSeparator: \.isNewline) {
             let fields = line.split(whereSeparator: \.isWhitespace)
-            guard fields.count >= 3, fields[0] == Substring(tty),
-                  let age = elapsed(String(fields[1])), age <= maxAge else { continue }
-            let command = fields[2...].joined(separator: " ")
-            if command.contains("/shell-snapshots/") && command.contains(needle) { return true }
+            guard fields.count >= 5 else { continue }
+            if fields[2] == Substring(tty), fields[4].split(separator: "/").last == "claude" {
+                claude.insert(fields[0])
+                continue
+            }
+            guard let age = elapsed(String(fields[3])), age <= maxAge else { continue }
+            let command = fields[4...].joined(separator: " ")
+            if command.contains("/shell-snapshots/") && command.contains(needle) { candidates.append(fields[1]) }
         }
-        return false
+        return candidates.contains { claude.contains($0) }
     }
 
     /// ps's etime: `[[dd-]hh:]mm:ss`.
@@ -54,7 +63,7 @@ enum BashToolProcess {
     static func listing() -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-axww", "-o", "tty=,etime=,command="]
+        process.arguments = ["-axww", "-o", "pid=,ppid=,tty=,etime=,command="]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
